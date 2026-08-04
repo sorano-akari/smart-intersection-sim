@@ -114,7 +114,7 @@
         </div>
         <div class="side-panel">
             <div class="panel-box chart-container">
-                <h3>Performance (60秒間ブロック集計)</h3>
+                <h3>Performance (AI学習推移)</h3>
                 <div id="chart"></div>
             </div>
             <div class="panel-box log-container">
@@ -185,16 +185,12 @@ let inters = [
 // --- 集中型 DNN コントローラー ---
 class TrafficDQN {
     constructor() {
-        this.model = tf.sequential();
-        // 入力: 4交差点 × [EW青フラグ, NS青フラグ, 青経過, EW待機スコア, NS待機スコア, 介入不可フラグ] = 24次元
-        this.model.add(tf.layers.dense({ units: 64, activation: 'relu', inputShape: [24] }));
-        this.model.add(tf.layers.dense({ units: 64, activation: 'relu' }));
-        // 出力: アクション空間 2^4 = 16通り (各交差点に対する Keep=0 / Change=1 の組み合わせ)
-        this.model.add(tf.layers.dense({ units: 16, activation: 'linear' }));
-        this.model.compile({ optimizer: tf.train.adam(0.001), loss: 'meanSquaredError' });
+        this.model = this.buildModel();
+        this.targetModel = this.buildModel(); // 動かない的（ターゲット）
+        this.updateTarget();
         
         this.replayBuffer = [];
-        this.bufferSize = 1000;
+        this.bufferSize = 2000;
         this.batchSize = 32;
         this.gamma = 0.95;
         this.epsilon = 1.0;
@@ -203,6 +199,22 @@ class TrafficDQN {
 
         this.lastState = null;
         this.lastAction = null;
+        
+        this.isTraining = false;
+        this.targetUpdateCounter = 0;
+    }
+
+    buildModel() {
+        let m = tf.sequential();
+        m.add(tf.layers.dense({ units: 64, activation: 'relu', inputShape: [24] }));
+        m.add(tf.layers.dense({ units: 64, activation: 'relu' }));
+        m.add(tf.layers.dense({ units: 16, activation: 'linear' }));
+        m.compile({ optimizer: tf.train.adam(0.001), loss: 'meanSquaredError' });
+        return m;
+    }
+
+    updateTarget() {
+        this.targetModel.setWeights(this.model.getWeights());
     }
 
     getStateArray() {
@@ -210,40 +222,56 @@ class TrafficDQN {
         inters.forEach(i => {
             state.push(i.state === 0 ? 1.0 : 0.0);
             state.push(i.state === 3 ? 1.0 : 0.0);
-            state.push(Math.min(1.0, i.greenTimer / 1200.0)); // 約20秒で1.0にスケール
-            state.push(Math.min(1.0, (i.waitE + i.waitW) / 15.0)); // 片側約15台で1.0(Max)
+            state.push(Math.min(1.0, i.greenTimer / 1200.0));
+            state.push(Math.min(1.0, (i.waitE + i.waitW) / 15.0));
             state.push(Math.min(1.0, (i.waitN + i.waitS) / 15.0)); 
-            state.push(i.canAiIntervene() ? 0.0 : 1.0); // 1.0ならロック中
+            state.push(i.canAiIntervene() ? 0.0 : 1.0);
         });
         return state;
     }
 
-    trainBatch() {
-        if (this.replayBuffer.length < this.batchSize) return;
+    async trainBatch() {
+        // 学習中ならスキップ（非同期処理の重なりによるリーク防止）
+        if (this.replayBuffer.length < this.batchSize || this.isTraining) return;
+        this.isTraining = true;
         
-        tf.tidy(() => {
-            let batch = [];
-            for (let k = 0; k < this.batchSize; k++) {
-                let idx = Math.floor(Math.random() * this.replayBuffer.length);
-                batch.push(this.replayBuffer[idx]);
-            }
+        let batch = [];
+        for (let k = 0; k < this.batchSize; k++) {
+            batch.push(this.replayBuffer[Math.floor(Math.random() * this.replayBuffer.length)]);
+        }
 
-            let states = tf.tensor2d(batch.map(b => b.state));
-            let nextStates = tf.tensor2d(batch.map(b => b.nextState));
-            
-            let currentQ = this.model.predict(states).arraySync();
-            let nextQ = this.model.predict(nextStates).arraySync();
+        let states = tf.tensor2d(batch.map(b => b.state));
+        let nextStates = tf.tensor2d(batch.map(b => b.nextState));
+        
+        // ターゲットネットワークで未来の価値を予測（的の固定化）
+        let currentQ_t = this.model.predict(states);
+        let nextQ_t = this.targetModel.predict(nextStates); 
 
-            for (let k = 0; k < this.batchSize; k++) {
-                let maxNext = Math.max(...nextQ[k]);
-                currentQ[k][batch[k].action] = batch[k].reward + this.gamma * maxNext;
-            }
+        let currentQ = currentQ_t.arraySync();
+        let nextQ = nextQ_t.arraySync();
 
-            let targets = tf.tensor2d(currentQ);
-            this.model.fit(states, targets, { epochs: 1, verbose: 0 });
-        });
+        for (let k = 0; k < this.batchSize; k++) {
+            let maxNext = Math.max(...nextQ[k]);
+            currentQ[k][batch[k].action] = batch[k].reward + this.gamma * maxNext;
+        }
+
+        let targets = tf.tensor2d(currentQ);
+        
+        // awaitによる完全な非同期処理。tf.tidyが使えないため手動でメモリ解放する
+        await this.model.fit(states, targets, { epochs: 1, verbose: 0 });
+
+        states.dispose(); nextStates.dispose();
+        currentQ_t.dispose(); nextQ_t.dispose(); targets.dispose();
         
         if (this.epsilon > this.epsilonMin) this.epsilon *= this.epsilonDecay;
+        
+        this.targetUpdateCounter++;
+        if (this.targetUpdateCounter >= 50) { // 50ステップに1回、的を更新する
+            this.updateTarget();
+            this.targetUpdateCounter = 0;
+        }
+        
+        this.isTraining = false;
     }
 }
 let dqn = new TrafficDQN();
@@ -637,14 +665,15 @@ function addLog(msg, type='normal') {
     logBox.scrollTop = logBox.scrollHeight;
 }
 
-// 毎秒実行される DNN集中制御ロジック
-function updateDNN() {
-    if (gameFrames % 60 !== 0) return; // 毎秒（60フレーム）ごとに評価
+let aiIntervalPenalty = 0; // AIの10秒間ペナルティ集計用
 
-    // 【重要バグ修正】画面から車が消えた瞬間に待機時間が吹き飛び、莫大なプラス報酬になるのを防ぐ
-    // その瞬間に「止まっている車の数」自体をペナルティとする（積分値が総待機時間と同義になる）
-    let stoppedCars = cars.filter(c => c.speed < 0.1).length;
-    let reward = -stoppedCars;
+// DNN集中制御ロジック（10秒ごとに評価）
+function updateDNN() {
+    if (gameFrames % 600 !== 0) return; // 10秒（600フレーム）ごとに判断
+
+    // 直近10秒間に蓄積された全停止台数（ペナルティ和）
+    let reward = -aiIntervalPenalty;
+    aiIntervalPenalty = 0; // リセット
 
     let currentState = dqn.getStateArray();
 
@@ -670,23 +699,12 @@ function updateDNN() {
         });
     }
 
-    let actionsLog = [];
     for (let i = 0; i < 4; i++) {
         let isChange = (actionIndex & (1 << i)) !== 0;
         let inter = inters[i];
-        
-        if (inter.canAiIntervene()) {
-            if (isChange) {
-                inter.triggerChange();
-                actionsLog.push(`INT-${inter.id}:切替`);
-            }
-            // 「延長」の判断はいちいちログに出さない（スパム防止）
+        if (inter.canAiIntervene() && isChange) {
+            inter.triggerChange();
         }
-    }
-
-    // 実際に切り替えが発生した時のみログを出し、探索率(ε)も併記する
-    if (actionsLog.length > 0) {
-        addLog(`[DNN] ${actionsLog.join(', ')} (ε: ${dqn.epsilon.toFixed(3)})`, 'action');
     }
 
     dqn.lastState = currentState;
@@ -785,20 +803,19 @@ function draw() {
 }
 
 const myChart = echarts.init(document.getElementById('chart'), 'dark', { backgroundColor: 'transparent' });
-let catData = [], passedData = [], waitData = [];
-for(let i=0; i<30; i++) { catData.push(''); passedData.push(0); waitData.push(0); }
+let catData = [], waitData = [];
 myChart.setOption({
-    tooltip: { trigger: 'axis' }, legend: { data: ['流量 (通過/60秒)', '待機ペナルティ(増加分/秒)'], textStyle: { color: '#ccc' } },
-    grid: { left: '10%', right: '10%', bottom: '15%', top: '25%' },
+    tooltip: { trigger: 'axis' }, 
+    legend: { data: ['平均停止台数(100秒平均)'], textStyle: { color: '#ccc' } },
+    grid: { left: '10%', right: '5%', bottom: '15%', top: '25%' },
     xAxis: { type: 'category', data: catData, axisLabel: { color: '#8b949e', fontSize: 10 } },
-    yAxis: [ { type: 'value', name: '台' }, { type: 'value', name: 'ペナルティ', splitLine: {show: false} } ],
+    yAxis: { type: 'value', name: '台', splitLine: {show: false} },
     series: [
-        { name: '流量 (通過/60秒)', type: 'bar', data: passedData, itemStyle: { color: '#00f2fe' } },
-        { name: '待機ペナルティ(増加分/秒)', type: 'line', yAxisIndex: 1, data: waitData, smooth: false, itemStyle: { color: '#ff4b4b' }, lineStyle: { width: 2 } }
+        { name: '平均停止台数(100秒平均)', type: 'line', data: waitData, itemStyle: { color: '#ff4b4b' }, lineStyle: { width: 2 } }
     ], animation: false
 });
 
-let tempPassed = 0;
+let tempPassed = 0; // システム内部計測用として維持
 let tempWaitIncrease = 0;
 let lastGraphUpdateFrame = 0;
 
@@ -819,18 +836,36 @@ function updateLogic() {
         }
     }
     tempWaitIncrease += currentCost;
+    if (typeof aiIntervalPenalty !== 'undefined') aiIntervalPenalty += currentCost; // AI報酬用に毎フレーム加算
 
-    let currentInterval = 3600; 
+    // 100秒間 (6000フレーム) で1つのデータポイントを記録し、グラフを描画
+    let currentInterval = 6000; 
     if (gameFrames - lastGraphUpdateFrame >= currentInterval) {
         let sec = Math.floor(gameFrames/60);
         let timeStr = `${Math.floor(sec/60).toString().padStart(2,'0')}:${(sec%60).toString().padStart(2,'0')}`;
         
-        catData.shift(); catData.push(timeStr);
-        passedData.shift(); passedData.push(tempPassed);
-        // 60秒間で蓄積した「各フレームの渋滞台数」をフレーム数で割り、「平均渋滞台数」をグラフ化
-        waitData.shift(); waitData.push((tempWaitIncrease / currentInterval).toFixed(1)); 
+        // 延べフレーム数を6000で割り、「この100秒間で平均何台停まっていたか」にスケール
+        let avgStoppedCars = parseFloat((tempWaitIncrease / currentInterval).toFixed(1));
         
-        myChart.setOption({ xAxis: { data: catData }, series: [ { data: passedData }, { data: waitData } ] });
+        catData.push(timeStr);
+        waitData.push(avgStoppedCars); 
+        
+        // データ間引き（ピクセル幅を考慮し、800点を超えたら隣り合うデータを平均して400点に圧縮、全歴史を描画）
+        if (catData.length > 800) {
+            let newCat = [], newWait = [];
+            for (let i = 0; i < catData.length; i += 2) {
+                if (i + 1 < catData.length) {
+                    newCat.push(catData[i + 1]); 
+                    newWait.push(parseFloat(((waitData[i] + waitData[i+1]) / 2).toFixed(1)));
+                } else {
+                    newCat.push(catData[i]);
+                    newWait.push(waitData[i]);
+                }
+            }
+            catData = newCat; waitData = newWait;
+        }
+
+        myChart.setOption({ xAxis: { data: catData }, series: [ { data: waitData } ] });
         
         tempPassed = 0; tempWaitIncrease = 0;
         lastGraphUpdateFrame = gameFrames;
@@ -859,14 +894,17 @@ function resetSim() {
     spawnTimers = {}; 
     inters.forEach(i => { i.state = 0; i.timer = 0; i.greenTimer = 0; i.waitN = 0; i.waitS = 0; i.waitE = 0; i.waitW = 0; });
     gameFrames = 0; lastGraphUpdateFrame = 0;
-    tempPassed = 0; tempWaitIncrease = 0; lastTotalWaitCost = 0;
+    tempPassed = 0; tempWaitIncrease = 0;
+    if (typeof aiIntervalPenalty !== 'undefined') aiIntervalPenalty = 0;
     
-    // DNNのリセット（メモリ解放＆再構築）
-    if (dqn && dqn.model) { dqn.model.dispose(); }
+    if (dqn && dqn.model) { 
+        dqn.model.dispose(); 
+        if (dqn.targetModel) dqn.targetModel.dispose(); 
+    }
     dqn = new TrafficDQN();
 
-    for(let i=0; i<30; i++) { catData[i] = ''; passedData[i] = 0; waitData[i] = 0; }
-    myChart.setOption({ xAxis: { data: catData }, series: [ { data: passedData }, { data: waitData } ] });
+    catData = []; waitData = [];
+    myChart.setOption({ xAxis: { data: catData }, series: [ { data: waitData } ] });
     logBox.innerHTML = '<div class="log-entry"><span class="log-time">[SYS]</span> システムをリセットしました。</div>';
 }
 

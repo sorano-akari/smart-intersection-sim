@@ -706,10 +706,7 @@ function updateSignals() {
             }
         } else {
             i.greenTimer += 1;
-            // 手動モード時の自動サイクル（AIモード時は発動しない）
-            if (!isAiMode && i.greenTimer > 900) { // 15秒で自動切り替え
-                i.triggerChange();
-            }
+            // 手動モード時は自動切り替えを行わず、プレイヤーのクリック操作のみで切り替える
         }
         
         // 入力用の待機車両数（停止・徐行している台数）の集計

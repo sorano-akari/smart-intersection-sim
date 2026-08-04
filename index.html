@@ -3,9 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Smart City Traffic Control Dashboard - V4</title>
-    <!-- ECharts CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+    <title>Smart City Traffic Control (DNN)</title>
+    <!-- ローカルに配置したライブラリを読み込み -->
+    <script src="echarts.min.js"></script>
+    <script src="tf.min.js"></script>
     <style>
         :root {
             --bg-body: #000000; --bg-panel: #111418; --border-color: #2d3139;
@@ -57,14 +58,14 @@
             border-radius: 8px; padding: 12px; display: flex; flex-direction: column;
         }
         .chart-container { flex: 1.5; }
-        .log-container { flex: 1; min-height: 0; /* フレックスバグ回避 */ }
+        .log-container { flex: 1; min-height: 0; }
         h3 { margin: 0 0 8px 0; font-size: 0.9rem; color: #8b949e; text-transform: uppercase; border-bottom: 1px solid #333; padding-bottom: 5px;}
         
         #chart { flex: 1; width: 100%; height: 100%; }
         .log-box {
             flex: 1; background: #050505; border: 1px solid #222; border-radius: 4px;
             padding: 8px; font-family: monospace; font-size: 0.8rem; color: #58a6ff; line-height: 1.4;
-            overflow-y: auto; /* スクロール固定 */
+            overflow-y: auto;
             max-height: 100%;
         }
         .log-entry { margin-bottom: 4px; border-bottom: 1px dotted #222; padding-bottom: 4px; }
@@ -77,35 +78,33 @@
     <div class="header">
         <div>
             <h1>Smart City Traffic Control</h1>
-            <div style="font-size: 0.8rem; color: #8b949e;">V4 - 幹線道路フォーカス・ゲーム内時刻・高速学習対応</div>
+            <div style="font-size: 0.8rem; color: #8b949e;">Centralized Deep Q-Network System</div>
         </div>
         <div class="buttons">
             <button id="btn-manual" class="active" onclick="setMode('manual')">手動モード</button>
-            <button id="btn-ai" class="btn-ai" onclick="setMode('ai')">ENGAGE AI SYSTEM</button>
+            <button id="btn-ai" class="btn-ai" onclick="setMode('ai')">DNN制御モード</button>
         </div>
     </div>
 
     <div class="control-bar">
         <div class="sliders">
             <div class="slider-group">
-                <label>シミュレーション速度: <span id="val-speed">1.0</span>x</label>
-                <input type="range" id="sl-speed" min="0.2" max="3.0" step="0.1" value="1.0">
+                <label>計算速度 (倍率): <span id="val-speed">1.0</span>x</label>
+                <input type="range" id="sl-speed" min="0.2" max="50.0" step="0.2" value="1.0">
             </div>
             <div class="slider-group">
                 <label>交通量: <span id="val-traffic">0.6</span></label>
-                <!-- 最大1.0の10段階設定 -->
-                <input type="range" id="sl-traffic" min="0.1" max="1.0" step="0.1" value="0.6">
+                <input type="range" id="sl-traffic" min="0.05" max="5.0" step="0.05" value="0.6">
             </div>
             <div class="slider-group">
-                <label>右左折確率: <span id="val-turn">10</span></label>
-                <input type="range" id="sl-turn" min="0" max="10" step="1" value="10">
+                <label>最大右左折率: <span id="val-turn">15</span>%</label>
+                <input type="range" id="sl-turn" min="0" max="50" step="1" value="15">
             </div>
         </div>
         <div class="buttons">
-            <button id="btn-play" class="btn-active" onclick="togglePlay(true)">▶ 再生</button>
-            <button id="btn-pause" onclick="togglePlay(false)">⏸ 一時停止</button>
+            <button id="btn-play" onclick="togglePlay(true)">▶ 再生</button>
+            <button id="btn-pause" class="btn-active" onclick="togglePlay(false)">⏸ 一時停止</button>
             <button onclick="resetSim()">🔄 リセット</button>
-            <button id="btn-learn" class="btn-learn" onclick="toggleLearnMode()">⏩ 学習モード</button>
         </div>
     </div>
 
@@ -115,74 +114,155 @@
         </div>
         <div class="side-panel">
             <div class="panel-box chart-container">
-                <h3>Performance (10秒集計・移動平均)</h3>
+                <h3>Performance (60秒間ブロック集計)</h3>
                 <div id="chart"></div>
             </div>
             <div class="panel-box log-container">
-                <h3>AI Logic Monitor</h3>
+                <h3>DNN Logic Monitor</h3>
                 <div id="ai-logs" class="log-box"></div>
             </div>
         </div>
     </div>
 
 <script>
-/**
- * Smart Intersection Simulator - V4
- */
 const canvas = document.getElementById('simCanvas');
 const ctx = canvas.getContext('2d');
 const logBox = document.getElementById('ai-logs');
 
-// --- 状態管理 ---
-let isRunning = true;
-let isLearnMode = false;
+let isRunning = false;
 let isAiMode = false;
 let simSpeed = 1.0;
 let trafficLevel = 0.6;
-let turnLevel = 10;
+let turnLevel = 15;
 let gameFrames = 0;
 
-// UIリスナー
 document.getElementById('sl-speed').addEventListener('input', (e) => { simSpeed = parseFloat(e.target.value); document.getElementById('val-speed').innerText = simSpeed.toFixed(1); });
 document.getElementById('sl-traffic').addEventListener('input', (e) => { trafficLevel = parseFloat(e.target.value); document.getElementById('val-traffic').innerText = trafficLevel.toFixed(1); });
 document.getElementById('sl-turn').addEventListener('input', (e) => { turnLevel = parseInt(e.target.value); document.getElementById('val-turn').innerText = turnLevel; });
 
-// --- 道路レイアウト定義 (1幹線 × 3側道) ---
-const ROAD_COLOR = '#444444'; // 明るめのアスファルト
-const MAIN_Y = 310;
-const MAIN_W = 72; // 幹線道路の幅 (片側36)
-const SUB_X = [200, 420, 640];
-const SUB_W = 44; // 側道の幅 (片側22)
+const ROAD_COLOR = '#444444'; 
+const MAIN_Y = 200; 
+const SUB_Y = 460;  
+const SUB_X = [260, 580]; 
+const MAIN_W = 72;  
+const SUB_W = 48;   
+
+// インターロック用の時間定義
+const MIN_GREEN_FRAMES = 300; // 最低青時間(5秒)
+const YELLOW_FRAMES = 180;    // 黄色(3秒)
+const ALL_RED_FRAMES = 120;   // 全赤(2秒)
 
 class Intersection {
-    constructor(id, x, y) {
-        this.id = id; this.x = x; this.y = y;
-        this.state = 0; // 0:EW青(幹線), 1:EW黄, 2:全赤, 3:NS青(側道), 4:NS黄, 5:全赤
-        this.timer = 0;
-        this.qTable = {};
-        this.waitN = 0; this.waitS = 0; this.waitE = 0; this.waitW = 0;
+    constructor(id, x, y, isMainH) {
+        this.id = id; this.x = x; this.y = y; this.isMainH = isMainH;
+        this.state = 0; // 0:EW青, 1:EW黄, 2:全赤, 3:NS青, 4:NS黄, 5:全赤
+        this.timer = 0; // 状態移行タイマー
+        this.greenTimer = 0; // 青時間の経過
+        this.waitN = 0; this.waitS = 0; this.waitE = 0; this.waitW = 0; // 累積待機時間(入力用)
+    }
+
+    // AIが介入（Change）できる状態かチェック
+    canAiIntervene() {
+        if ((this.state === 0 || this.state === 3) && this.greenTimer >= MIN_GREEN_FRAMES) {
+            return true;
+        }
+        return false;
+    }
+
+    // AIからの強制切り替え指示
+    triggerChange() {
+        if (this.state === 0) { this.state = 1; this.timer = YELLOW_FRAMES; this.greenTimer = 0; }
+        else if (this.state === 3) { this.state = 4; this.timer = YELLOW_FRAMES; this.greenTimer = 0; }
     }
 }
 let inters = [
-    new Intersection(1, SUB_X[0], MAIN_Y),
-    new Intersection(2, SUB_X[1], MAIN_Y),
-    new Intersection(3, SUB_X[2], MAIN_Y)
+    new Intersection(1, SUB_X[0], MAIN_Y, true),
+    new Intersection(2, SUB_X[1], MAIN_Y, true),
+    new Intersection(3, SUB_X[0], SUB_Y, false),
+    new Intersection(4, SUB_X[1], SUB_Y, false)
 ];
 
-// --- 車両クラス ---
+// --- 集中型 DNN コントローラー ---
+class TrafficDQN {
+    constructor() {
+        this.model = tf.sequential();
+        // 入力: 4交差点 × [EW青フラグ, NS青フラグ, 青経過, EW待機スコア, NS待機スコア, 介入不可フラグ] = 24次元
+        this.model.add(tf.layers.dense({ units: 64, activation: 'relu', inputShape: [24] }));
+        this.model.add(tf.layers.dense({ units: 64, activation: 'relu' }));
+        // 出力: アクション空間 2^4 = 16通り (各交差点に対する Keep=0 / Change=1 の組み合わせ)
+        this.model.add(tf.layers.dense({ units: 16, activation: 'linear' }));
+        this.model.compile({ optimizer: tf.train.adam(0.001), loss: 'meanSquaredError' });
+        
+        this.replayBuffer = [];
+        this.bufferSize = 1000;
+        this.batchSize = 32;
+        this.gamma = 0.95;
+        this.epsilon = 1.0;
+        this.epsilonMin = 0.05;
+        this.epsilonDecay = 0.995;
+
+        this.lastState = null;
+        this.lastAction = null;
+    }
+
+    getStateArray() {
+        let state = [];
+        inters.forEach(i => {
+            state.push(i.state === 0 ? 1.0 : 0.0);
+            state.push(i.state === 3 ? 1.0 : 0.0);
+            state.push(Math.min(1.0, i.greenTimer / 1200.0)); // 約20秒で1.0にスケール
+            state.push(Math.min(1.0, (i.waitE + i.waitW) / 15.0)); // 片側約15台で1.0(Max)
+            state.push(Math.min(1.0, (i.waitN + i.waitS) / 15.0)); 
+            state.push(i.canAiIntervene() ? 0.0 : 1.0); // 1.0ならロック中
+        });
+        return state;
+    }
+
+    trainBatch() {
+        if (this.replayBuffer.length < this.batchSize) return;
+        
+        tf.tidy(() => {
+            let batch = [];
+            for (let k = 0; k < this.batchSize; k++) {
+                let idx = Math.floor(Math.random() * this.replayBuffer.length);
+                batch.push(this.replayBuffer[idx]);
+            }
+
+            let states = tf.tensor2d(batch.map(b => b.state));
+            let nextStates = tf.tensor2d(batch.map(b => b.nextState));
+            
+            let currentQ = this.model.predict(states).arraySync();
+            let nextQ = this.model.predict(nextStates).arraySync();
+
+            for (let k = 0; k < this.batchSize; k++) {
+                let maxNext = Math.max(...nextQ[k]);
+                currentQ[k][batch[k].action] = batch[k].reward + this.gamma * maxNext;
+            }
+
+            let targets = tf.tensor2d(currentQ);
+            this.model.fit(states, targets, { epochs: 1, verbose: 0 });
+        });
+        
+        if (this.epsilon > this.epsilonMin) this.epsilon *= this.epsilonDecay;
+    }
+}
+let dqn = new TrafficDQN();
+let lastTotalWaitCost = 0;
+
+
 const CAR_COLORS = ['#ffffff', '#cccccc', '#4da6ff', '#5cd65c', '#ffdb4d', '#ff6666', '#d279d2'];
 
 class Car {
     constructor(startX, startY, dir, isMain) {
         this.x = startX; this.y = startY;
         this.dir = dir; 
-        this.isMain = isMain;
+        this.isMain = isMain; 
         
         this.speed = 0; 
-        this.maxSpeed = 0.6; // リアルな速度感
-        
+        this.maxSpeed = this.isMain ? 0.65 : 0.45;
         this.color = CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
         this.w = 12; this.h = 22; 
+        this.waitTimer = 0; // 車両個別の累積待機時間
         
         if (dir==='N') this.angle = 0;
         if (dir==='E') this.angle = Math.PI / 2;
@@ -201,74 +281,86 @@ class Car {
         let next = null; let minDist = 9999;
         for (let i of inters) {
             let dist = 0;
-            if (this.dir === 'N' && i.y < this.y && Math.abs(i.x - this.x) < 30) dist = this.y - i.y;
-            if (this.dir === 'S' && i.y > this.y && Math.abs(i.x - this.x) < 30) dist = i.y - this.y;
-            if (this.dir === 'E' && i.x > this.x && Math.abs(i.y - this.y) < 40) dist = i.x - this.x;
-            if (this.dir === 'W' && i.x < this.x && Math.abs(i.y - this.y) < 40) dist = this.x - i.x;
+            if (this.dir === 'N' && i.y < this.y && Math.abs(i.x - this.x) < 35) dist = this.y - i.y;
+            if (this.dir === 'S' && i.y > this.y && Math.abs(i.x - this.x) < 35) dist = i.y - this.y;
+            if (this.dir === 'E' && i.x > this.x && Math.abs(i.y - this.y) < 35) dist = i.x - this.x;
+            if (this.dir === 'W' && i.x < this.x && Math.abs(i.y - this.y) < 35) dist = this.x - i.x;
             if (dist > 0 && dist < minDist) { minDist = dist; next = i; }
         }
         this.targetInter = next;
         
-        // --- 修正: 右左折確率の厳密なロジック ---
         this.intent = 'S';
         if (this.targetInter) {
-            let baseProb = turnLevel / 10; // 0.0 ~ 1.0
             let r = Math.random();
+            let ratio = turnLevel / 100;
             if (this.isMain) {
-                // 幹線道路からは稀に曲がる
-                if (r < 0.05 * baseProb) this.intent = 'L';
-                else if (r < 0.10 * baseProb) this.intent = 'R';
+                if (r < ratio * 0.3) this.intent = 'L';
+                else if (r < ratio) this.intent = 'R';
             } else {
-                // 側道からは幹線道路へよく曲がる
-                if (r < 0.35 * baseProb) this.intent = 'L';
-                else if (r < 0.70 * baseProb) this.intent = 'R';
+                if (r < ratio * 0.4) this.intent = 'L';
+                else if (r < ratio) this.intent = 'R';
             }
         }
     }
 
     update() {
+        // 待機時間の加算
+        if (this.speed < 0.1) this.waitTimer += 1;
+
         let vSpeed = this.maxSpeed;
         let accel = 0.02;
         let distToStop = 9999;
         let targetSpeed = vSpeed;
 
-        // 車間距離
-        let laneWidth = this.isMain ? MAIN_W : SUB_W;
+        let checkDir = this.phase === 3 ? this.newDir : this.dir;
+        let myX = this.phase === 3 ? this.turnTargetX : this.x;
+        let myY = this.phase === 3 ? this.turnTargetY : this.y;
+        
         for (let c of cars) {
             if (c === this) continue;
+            if (c.dir !== checkDir && c.newDir !== checkDir) continue;
+            
             let gap = 9999;
-            if (this.dir==='N' && c.y < this.y && Math.abs(c.x - this.x) < 15) gap = this.y - c.y - 25;
-            if (this.dir==='S' && c.y > this.y && Math.abs(c.x - this.x) < 15) gap = c.y - this.y - 25;
-            if (this.dir==='E' && c.x > this.x && Math.abs(c.y - this.y) < 15) gap = c.x - this.x - 25;
-            if (this.dir==='W' && c.x < this.x && Math.abs(c.y - this.y) < 15) gap = this.x - c.x - 25;
+            if (checkDir==='N' && c.y < this.y && Math.abs(c.x - myX) < 20) gap = this.y - c.y - 25;
+            if (checkDir==='S' && c.y > this.y && Math.abs(c.x - myX) < 20) gap = c.y - this.y - 25;
+            if (checkDir==='E' && c.x > this.x && Math.abs(c.y - myY) < 20) gap = c.x - this.x - 25;
+            if (checkDir==='W' && c.x < this.x && Math.abs(c.y - myY) < 20) gap = this.x - c.x - 25;
             if (gap > 0 && gap < distToStop) distToStop = gap;
         }
 
-        // 旋回処理
         if (this.phase === 3) {
-            targetSpeed = vSpeed * 0.4;
+            targetSpeed = vSpeed * 0.45;
             if (distToStop < 15) targetSpeed = 0;
             if (this.speed < targetSpeed) this.speed = Math.min(this.speed + accel, targetSpeed);
             if (this.speed > targetSpeed) this.speed = Math.max(this.speed - accel * 2, targetSpeed);
 
             if (this.speed > 0) {
-                let dx = this.turnTargetX - this.x;
-                let dy = this.turnTargetY - this.y;
-                let dist = Math.sqrt(dx*dx + dy*dy);
+                let destX = this.turnTargetX;
+                let destY = this.turnTargetY;
+                if (this.intent === 'R' && !this.reachedMid && this.midX !== null) {
+                    destX = this.midX; destY = this.midY;
+                    if (Math.hypot(destX - this.x, destY - this.y) < 8) this.reachedMid = true;
+                }
+
+                let dx = destX - this.x; let dy = destY - this.y;
+                let dist = Math.hypot(dx, dy);
                 
-                if (dist < 2) {
+                if (dist < 5 && (this.intent !== 'R' || this.reachedMid)) {
                     this.x = this.turnTargetX; this.y = this.turnTargetY;
                     this.angle = this.turnTargetAngle; this.dir = this.newDir;
-                    this.isMain = (this.dir==='E'||this.dir==='W');
+                    this.isMain = (this.dir === 'E' || this.dir === 'W') && Math.abs(this.y - MAIN_Y) < 25;
+                    this.maxSpeed = this.isMain ? 0.65 : 0.45;
                     this.intent = 'S'; this.phase = 0;
                     this.assignNextTarget();
                 } else {
-                    this.x += (dx / dist) * this.speed;
-                    this.y += (dy / dist) * this.speed;
-                    let diffAngle = this.turnTargetAngle - this.angle;
+                    let targetAngle = Math.atan2(dx, -dy);
+                    let diffAngle = targetAngle - this.angle;
                     while(diffAngle > Math.PI) diffAngle -= 2*Math.PI;
                     while(diffAngle < -Math.PI) diffAngle += 2*Math.PI;
-                    this.angle += diffAngle * 0.08;
+                    
+                    this.angle += diffAngle * 0.25;
+                    this.x += Math.sin(this.angle) * this.speed;
+                    this.y -= Math.cos(this.angle) * this.speed;
                 }
             }
             return;
@@ -276,13 +368,17 @@ class Car {
 
         if (this.targetInter) {
             let i = this.targetInter;
-            let distToInter = 9999;
-            const STOP_LINE = (this.dir==='N'||this.dir==='S') ? MAIN_W/2 + 5 : SUB_W/2 + 5;
+            let targetH = i.isMainH ? MAIN_W : SUB_W;
+            let stopLineN = i.y + targetH/2 + 5;
+            let stopLineS = i.y - targetH/2 - 5;
+            let stopLineE = i.x - SUB_W/2 - 5;
+            let stopLineW = i.x + SUB_W/2 + 5;
             
-            if (this.dir==='N') distToInter = this.y - (i.y + STOP_LINE);
-            if (this.dir==='S') distToInter = (i.y - STOP_LINE) - this.y;
-            if (this.dir==='E') distToInter = (i.x - STOP_LINE) - this.x;
-            if (this.dir==='W') distToInter = this.x - (i.x + STOP_LINE);
+            let distToInter = 9999;
+            if (this.dir==='N') distToInter = this.y - stopLineN;
+            if (this.dir==='S') distToInter = stopLineS - this.y;
+            if (this.dir==='E') distToInter = stopLineE - this.x;
+            if (this.dir==='W') distToInter = this.x - stopLineW;
 
             let isGreen = false; let isYellow = false;
             if (this.dir==='N' || this.dir==='S') {
@@ -293,40 +389,115 @@ class Car {
                 if (i.state === 1) isYellow = true;
             }
 
-            if (this.phase === 0) {
-                if (distToInter > 0 && distToInter < 45) {
-                    if (!isGreen) {
-                        targetSpeed = 0; 
-                        if (distToInter < 3) { this.speed = 0; this.phase = 1; }
-                    }
-                } else if (distToInter <= 0 && distToInter > -STOP_LINE) {
-                    if (this.intent === 'R') {
-                        let distToCenter = 9999;
-                        let waitDist = 6;
-                        if (this.dir==='N') distToCenter = this.y - (i.y + waitDist);
-                        if (this.dir==='S') distToCenter = (i.y - waitDist) - this.y;
-                        if (this.dir==='E') distToCenter = (i.x - waitDist) - this.x;
-                        if (this.dir==='W') distToCenter = this.x - (i.x + waitDist);
-                        if (distToCenter <= 0) { this.speed = 0; this.phase = 2; }
-                    } else if (this.intent === 'L') {
-                        this.startTurn('L', i);
+            let spaceAvailable = true;
+            let nextDir = this.intent === 'S' ? this.dir : (
+                this.intent === 'L' ? (this.dir==='N'?'W':this.dir==='S'?'E':this.dir==='E'?'N':'S') :
+                (this.dir==='N'?'E':this.dir==='S'?'W':this.dir==='E'?'S':'N')
+            );
+            let oppDir = (this.dir === 'N') ? 'S' : (this.dir === 'S') ? 'N' : (this.dir === 'E') ? 'W' : 'E';
+
+            for (let c of cars) {
+                if (c === this) continue;
+                if ((c.dir === nextDir || c.newDir === nextDir) && c.speed < 0.2) {
+                    if (nextDir === 'N' && c.y < i.y - 10 && c.y > i.y - 70 && Math.abs(c.x - i.x) < 30) spaceAvailable = false;
+                    if (nextDir === 'S' && c.y > i.y + 10 && c.y < i.y + 70 && Math.abs(c.x - i.x) < 30) spaceAvailable = false;
+                    if (nextDir === 'E' && c.x > i.x + 10 && c.x < i.x + 70 && Math.abs(c.y - i.y) < 30) spaceAvailable = false;
+                    if (nextDir === 'W' && c.x < i.x - 10 && c.x > i.x - 70 && Math.abs(c.y - i.y) < 30) spaceAvailable = false;
+                }
+                if (c.targetInter === i && (c.phase === 2 || c.phase === 3) && c.speed < 0.2) {
+                    if (c.dir !== this.dir && c.dir !== oppDir) {
+                        spaceAvailable = false;
                     }
                 }
-            } else if (this.phase === 1) {
-                targetSpeed = 0;
-                if (isGreen) this.phase = 0;
-            } else if (this.phase === 2) {
-                targetSpeed = 0;
-                let oppCarFound = false;
+            }
+
+            if (this.phase === 0) {
+                let leadingRightCar = false;
                 for (let c of cars) {
                     if (c === this) continue;
-                    if (this.dir === 'E' && c.dir === 'W' && c.x > this.x && c.x < i.x + 120) oppCarFound = true;
-                    if (this.dir === 'W' && c.dir === 'E' && c.x < this.x && c.x > i.x - 120) oppCarFound = true;
-                    if (this.dir === 'N' && c.dir === 'S' && c.y < this.y && c.y > i.y - 120) oppCarFound = true;
-                    if (this.dir === 'S' && c.dir === 'N' && c.y > this.y && c.y < i.y + 120) oppCarFound = true;
+                    if (c.targetInter === i && c.intent === 'R' && c.dir === this.dir) {
+                        if (c.phase > 0) leadingRightCar = true; 
+                        else { 
+                            if (this.dir === 'N' && c.y < this.y) leadingRightCar = true;
+                            if (this.dir === 'S' && c.y > this.y) leadingRightCar = true;
+                            if (this.dir === 'E' && c.x > this.x) leadingRightCar = true;
+                            if (this.dir === 'W' && c.x < this.x) leadingRightCar = true;
+                        }
+                    }
                 }
-                if (!oppCarFound || (!isGreen && !isYellow)) {
-                    this.startTurn('R', i);
+
+                let mustStop = false;
+                let cantStop = (isYellow && this.speed > 0.4 && distToInter < 25);
+
+                if (!spaceAvailable) mustStop = true;
+                if (this.intent === 'R' && leadingRightCar) mustStop = true;
+                if (distToInter > 0 && !isGreen && !cantStop) mustStop = true;
+
+                if (distToInter > 0 && distToInter < 45) {
+                    if (mustStop && distToInter < distToStop) distToStop = distToInter;
+                } else if (distToInter <= 0 && distToInter > -35) {
+                    if (mustStop) {
+                        if (distToInter < distToStop) distToStop = 0; 
+                    } else {
+                        if (this.intent === 'R') {
+                            this.phase = 2;
+                            if (this.dir === 'N') this.angle = Math.PI/4;
+                            if (this.dir === 'S') this.angle = -Math.PI * 0.75;
+                            if (this.dir === 'E') this.angle = Math.PI * 0.75;
+                            if (this.dir === 'W') this.angle = -Math.PI/4;
+                        } else if (this.intent === 'L') {
+                            this.startTurn('L', i);
+                        }
+                    }
+                }
+            } 
+            else if (this.phase === 2) {
+                let waitTargetX = i.x;
+                let waitTargetY = i.y;
+                let offset = 12; 
+                if (this.dir === 'N') { waitTargetX -= offset; waitTargetY += offset; }
+                else if (this.dir === 'S') { waitTargetX += offset; waitTargetY -= offset; }
+                else if (this.dir === 'E') { waitTargetX -= offset; waitTargetY -= offset; }
+                else if (this.dir === 'W') { waitTargetX += offset; waitTargetY += offset; }
+
+                let dx = waitTargetX - this.x;
+                let dy = waitTargetY - this.y;
+                let distToWaitCenter = Math.hypot(dx, dy);
+                
+                if (distToWaitCenter > 5) {
+                    targetSpeed = vSpeed * 0.4;
+                    let targetAngle = Math.atan2(dx, -dy);
+                    let diffAngle = targetAngle - this.angle;
+                    while(diffAngle > Math.PI) diffAngle -= 2*Math.PI;
+                    while(diffAngle < -Math.PI) diffAngle += 2*Math.PI;
+                    this.angle += diffAngle * 0.25;
+                } else {
+                    targetSpeed = 0;
+                    this.speed = 0;
+                }
+
+                if (spaceAvailable) {
+                    let oppCarFound = false;
+                    for (let c of cars) {
+                        if (c === this) continue;
+                        if (c.dir === oppDir && (c.intent === 'S' || c.intent === 'L')) {
+                            if (c.targetInter === i && c.phase === 0) {
+                                let distOpp = 9999;
+                                if (oppDir === 'N') distOpp = c.y - i.y;
+                                if (oppDir === 'S') distOpp = i.y - c.y;
+                                if (oppDir === 'E') distOpp = i.x - c.x;
+                                if (oppDir === 'W') distOpp = c.x - i.x;
+                                if (distOpp > -20 && distOpp < 180) {
+                                    oppCarFound = true;
+                                }
+                            }
+                        }
+                    }
+                    if (!oppCarFound || !isGreen) {
+                        if (distToWaitCenter <= 5 || !isGreen) {
+                            this.startTurn('R', i);
+                        }
+                    }
                 }
             }
         }
@@ -338,37 +509,50 @@ class Car {
         if (this.speed > targetSpeed) this.speed = Math.max(this.speed - accel * 2, targetSpeed);
 
         if (this.speed > 0) {
-            if (this.dir === 'N') this.y -= this.speed;
-            if (this.dir === 'S') this.y += this.speed;
-            if (this.dir === 'E') this.x += this.speed;
-            if (this.dir === 'W') this.x -= this.speed;
+            if (this.phase === 2 || this.phase === 3) {
+                this.x += Math.sin(this.angle) * this.speed;
+                this.y -= Math.cos(this.angle) * this.speed;
+            } else {
+                if (this.dir === 'N') this.y -= this.speed;
+                if (this.dir === 'S') this.y += this.speed;
+                if (this.dir === 'E') this.x += this.speed;
+                if (this.dir === 'W') this.x -= this.speed;
+            }
         }
 
         if (this.targetInter && this.intent === 'S') {
             let i = this.targetInter;
             let passed = false;
-            if (this.dir==='N' && this.y < i.y - 30) passed = true;
-            if (this.dir==='S' && this.y > i.y + 30) passed = true;
-            if (this.dir==='E' && this.x > i.x + 30) passed = true;
-            if (this.dir==='W' && this.x < i.x - 30) passed = true;
+            let targetH = i.isMainH ? MAIN_W : SUB_W;
+            if (this.dir==='N' && this.y < i.y - targetH/2 - 10) passed = true;
+            if (this.dir==='S' && this.y > i.y + targetH/2 + 10) passed = true;
+            if (this.dir==='E' && this.x > i.x + SUB_W/2 + 10) passed = true;
+            if (this.dir==='W' && this.x < i.x - SUB_W/2 - 10) passed = true;
             if (passed) { this.phase = 0; this.assignNextTarget(); }
         }
     }
 
     startTurn(type, inter) {
         this.phase = 3; 
-        let sOff = SUB_W / 4; let mOff = MAIN_W / 4;
         
+        let targetIsMain = inter.isMainH && (this.dir === 'N' || this.dir === 'S');
+        let outOffset = targetIsMain ? MAIN_W/4 : SUB_W/4;
+        let outBorderX = SUB_W/2;
+        let outBorderY = targetIsMain ? MAIN_W/2 : SUB_W/2;
+
         if (type === 'L') {
-            if (this.dir==='E') { this.newDir='N'; this.turnTargetX = inter.x - sOff; this.turnTargetY = inter.y - MAIN_W/2; this.turnTargetAngle = 0; }
-            if (this.dir==='W') { this.newDir='S'; this.turnTargetX = inter.x + sOff; this.turnTargetY = inter.y + MAIN_W/2; this.turnTargetAngle = Math.PI; }
-            if (this.dir==='N') { this.newDir='W'; this.turnTargetX = inter.x - SUB_W/2; this.turnTargetY = inter.y - mOff; this.turnTargetAngle = -Math.PI/2; }
-            if (this.dir==='S') { this.newDir='E'; this.turnTargetX = inter.x + SUB_W/2; this.turnTargetY = inter.y + mOff; this.turnTargetAngle = Math.PI/2; }
+            this.midX = null; this.midY = null;
+            if (this.dir==='E') { this.newDir='N'; this.turnTargetX = inter.x - SUB_W/4; this.turnTargetY = inter.y - outBorderY; this.turnTargetAngle = 0; }
+            if (this.dir==='W') { this.newDir='S'; this.turnTargetX = inter.x + SUB_W/4; this.turnTargetY = inter.y + outBorderY; this.turnTargetAngle = Math.PI; }
+            if (this.dir==='N') { this.newDir='W'; this.turnTargetX = inter.x - outBorderX; this.turnTargetY = inter.y + outOffset; this.turnTargetAngle = -Math.PI/2; }
+            if (this.dir==='S') { this.newDir='E'; this.turnTargetX = inter.x + outBorderX; this.turnTargetY = inter.y - outOffset; this.turnTargetAngle = Math.PI/2; }
         } else if (type === 'R') {
-            if (this.dir==='E') { this.newDir='S'; this.turnTargetX = inter.x + sOff; this.turnTargetY = inter.y + MAIN_W/2; this.turnTargetAngle = Math.PI; }
-            if (this.dir==='W') { this.newDir='N'; this.turnTargetX = inter.x - sOff; this.turnTargetY = inter.y - MAIN_W/2; this.turnTargetAngle = 0; }
-            if (this.dir==='N') { this.newDir='E'; this.turnTargetX = inter.x + SUB_W/2; this.turnTargetY = inter.y + mOff; this.turnTargetAngle = Math.PI/2; }
-            if (this.dir==='S') { this.newDir='W'; this.turnTargetX = inter.x - SUB_W/2; this.turnTargetY = inter.y - mOff; this.turnTargetAngle = -Math.PI/2; }
+            this.midX = null; this.midY = null;
+            if (this.dir==='E') { this.newDir='S'; this.turnTargetX = inter.x + SUB_W/4; this.turnTargetY = inter.y + outBorderY; this.turnTargetAngle = Math.PI; }
+            if (this.dir==='W') { this.newDir='N'; this.turnTargetX = inter.x - SUB_W/4; this.turnTargetY = inter.y - outBorderY; this.turnTargetAngle = 0; }
+            if (this.dir==='N') { this.newDir='E'; this.turnTargetX = inter.x + outBorderX; this.turnTargetY = inter.y - outOffset; this.turnTargetAngle = Math.PI/2; }
+            if (this.dir==='S') { this.newDir='W'; this.turnTargetX = inter.x - outBorderX; this.turnTargetY = inter.y + outOffset; this.turnTargetAngle = -Math.PI/2; }
+            this.reachedMid = true;
         }
     }
 
@@ -379,8 +563,18 @@ class Car {
         ctx.roundRect(-this.w/2, -this.h/2, this.w, this.h, 2); ctx.fill();
         ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(-this.w/2 + 2, -this.h/2 + 3, this.w - 4, 4);
         
-        if (this.intent !== 'S' && this.phase < 3) {
-            ctx.fillStyle = (Math.floor(gameFrames/20) % 2 === 0) ? 'var(--accent-orange)' : 'transparent';
+        let showWinker = false;
+        if (this.intent !== 'S' && this.phase < 3 && this.targetInter) {
+            let distToTarget = 9999;
+            if (this.dir === 'N') distToTarget = this.y - this.targetInter.y;
+            if (this.dir === 'S') distToTarget = this.targetInter.y - this.y;
+            if (this.dir === 'E') distToTarget = this.targetInter.x - this.x;
+            if (this.dir === 'W') distToTarget = this.x - this.targetInter.x;
+            if (distToTarget > 0 && distToTarget < 70) showWinker = true;
+        }
+
+        if (showWinker) {
+            ctx.fillStyle = (Math.floor(gameFrames/20) % 2 === 0) ? '#ffff00' : 'transparent';
             let wX = (this.intent === 'R') ? this.w/2 - 1 : -this.w/2 + 1;
             ctx.beginPath(); ctx.arc(wX, -this.h/2 + 2, 2, 0, Math.PI*2); ctx.fill();
             ctx.beginPath(); ctx.arc(wX, this.h/2 - 2, 2, 0, Math.PI*2); ctx.fill();
@@ -390,44 +584,48 @@ class Car {
 }
 
 let cars = [];
-let spawnTimers = { e1:0, w1:0, n1:0, s1:0, n2:0, s2:0, n3:0, s3:0 };
+let spawnTimers = {};
 
 function getPoissonInterval(lambda) {
     return -Math.log(1.0 - Math.random()) / lambda;
 }
 
 function handleSpawns() {
-    // trafficLevel 1.0(最大)で高頻度発生
-    let mainLambda = trafficLevel * 0.025; 
-    let subLambda  = trafficLevel * 0.006;
+    let mainLambda = trafficLevel * 0.030; 
+    let subLambda  = trafficLevel * 0.010;
 
     let rules = [
-        { k:'e1', l:mainLambda, x:-30, y:MAIN_Y + MAIN_W/4, d:'E', m:true },
-        { k:'w1', l:mainLambda, x:870, y:MAIN_Y - MAIN_W/4, d:'W', m:true }
+        { k:'e1', l:mainLambda, x:-30, y:MAIN_Y - MAIN_W/4, d:'E', m:true },
+        { k:'w1', l:mainLambda, x:870, y:MAIN_Y + MAIN_W/4, d:'W', m:true },
+        { k:'e2', l:subLambda, x:-30, y:SUB_Y - SUB_W/4, d:'E', m:false },
+        { k:'w2', l:subLambda, x:870, y:SUB_Y + SUB_W/4, d:'W', m:false }
     ];
-    for(let i=0; i<3; i++) {
+    for(let i=0; i<2; i++) {
         rules.push({ k:`n${i+1}`, l:subLambda, x:SUB_X[i] - SUB_W/4, y:650, d:'N', m:false });
         rules.push({ k:`s${i+1}`, l:subLambda, x:SUB_X[i] + SUB_W/4, y:-30, d:'S', m:false });
     }
 
     for (let r of rules) {
+        if (spawnTimers[r.k] === undefined) {
+            spawnTimers[r.k] = Math.random() * getPoissonInterval(r.l) * 60;
+        }
         spawnTimers[r.k] -= 1;
+        
         if (spawnTimers[r.k] <= 0) {
             let canSpawn = true;
             for(let c of cars) {
-                if (c.dir === r.d && Math.abs(c.x - r.x) < 20 && Math.abs(c.y - r.y) < 20) { canSpawn = false; break; }
+                if (c.dir === r.d && Math.hypot(c.x - r.x, c.y - r.y) < 25) { canSpawn = false; break; }
             }
             if (canSpawn) {
                 cars.push(new Car(r.x, r.y, r.d, r.m));
                 spawnTimers[r.k] = getPoissonInterval(r.l) * 60;
             } else {
-                spawnTimers[r.k] = 10; // リトライ
+                spawnTimers[r.k] = 5; 
             }
         }
     }
 }
 
-// --- AI ロジック ---
 function addLog(msg, type='normal') {
     let cls = type==='action' ? 'c-act' : type==='warn' ? 'c-warn' : '';
     let sec = Math.floor(gameFrames/60);
@@ -439,57 +637,93 @@ function addLog(msg, type='normal') {
     logBox.scrollTop = logBox.scrollHeight;
 }
 
-function updateAI() {
-    if (Math.floor(gameFrames) % 60 !== 0) return; // 1秒毎
+// 毎秒実行される DNN集中制御ロジック
+function updateDNN() {
+    if (gameFrames % 60 !== 0) return; // 毎秒（60フレーム）ごとに評価
 
-    inters.forEach(i => {
-        if (i.timer > 0) return;
-        let qState = `ns${i.waitN+i.waitS > 2 ? 'H' : 'L'}_ew${i.waitE+i.waitW > 4 ? 'H' : 'L'}`;
-        if (!i.qTable[qState]) i.qTable[qState] = { keep: 0, switch: 0 };
-        
-        let action = (Math.random() < 0.05 || i.qTable[qState].switch > i.qTable[qState].keep) ? 'switch' : 'keep';
-        
-        if (i.state === 0 && (i.waitN > 2 || i.waitS > 2)) action = 'switch';
-        if (i.state === 3 && (i.waitE > 3 || i.waitW > 3)) action = 'switch';
+    // 【重要バグ修正】画面から車が消えた瞬間に待機時間が吹き飛び、莫大なプラス報酬になるのを防ぐ
+    // その瞬間に「止まっている車の数」自体をペナルティとする（積分値が総待機時間と同義になる）
+    let stoppedCars = cars.filter(c => c.speed < 0.1).length;
+    let reward = -stoppedCars;
 
-        if (action === 'switch') {
-            if (i.state === 0) {
-                i.state = 1; i.timer = 120;
-                addLog(`[INT-${i.id}] 側道の渋滞を検知。青信号を切り替えます。`, 'action');
-            } else if (i.state === 3) {
-                i.state = 4; i.timer = 120;
-                addLog(`[INT-${i.id}] 幹線道路の消化を再開します (Green Wave)。`, 'action');
+    let currentState = dqn.getStateArray();
+
+    if (dqn.lastState !== null && dqn.lastAction !== null) {
+        dqn.replayBuffer.push({
+            state: dqn.lastState,
+            action: dqn.lastAction,
+            reward: reward,
+            nextState: currentState
+        });
+        if (dqn.replayBuffer.length > dqn.bufferSize) dqn.replayBuffer.shift();
+        
+        dqn.trainBatch();
+    }
+
+    let actionIndex = 0;
+    if (Math.random() < dqn.epsilon) {
+        actionIndex = Math.floor(Math.random() * 16);
+    } else {
+        tf.tidy(() => {
+            let qValues = dqn.model.predict(tf.tensor2d([currentState]));
+            actionIndex = qValues.argMax(1).dataSync()[0];
+        });
+    }
+
+    let actionsLog = [];
+    for (let i = 0; i < 4; i++) {
+        let isChange = (actionIndex & (1 << i)) !== 0;
+        let inter = inters[i];
+        
+        if (inter.canAiIntervene()) {
+            if (isChange) {
+                inter.triggerChange();
+                actionsLog.push(`INT-${inter.id}:切替`);
             }
-            // 簡易報酬加算
-            i.qTable[qState].switch += 1;
+            // 「延長」の判断はいちいちログに出さない（スパム防止）
         }
-    });
+    }
+
+    // 実際に切り替えが発生した時のみログを出し、探索率(ε)も併記する
+    if (actionsLog.length > 0) {
+        addLog(`[DNN] ${actionsLog.join(', ')} (ε: ${dqn.epsilon.toFixed(3)})`, 'action');
+    }
+
+    dqn.lastState = currentState;
+    dqn.lastAction = actionIndex;
 }
 
 function updateSignals() {
     inters.forEach(i => {
+        // AIモード時は、タイマー消費のみ行い、青の間の能動的な切り替えは行わない（DNNに任せる）
         if (i.timer > 0) {
             i.timer -= 1;
             if (i.timer <= 0) {
-                if (i.state === 1) { i.state = 2; i.timer = 90; }
-                else if (i.state === 2) { i.state = 3; }
-                else if (i.state === 4) { i.state = 5; i.timer = 90; }
-                else if (i.state === 5) { i.state = 0; }
+                if (i.state === 1) { i.state = 2; i.timer = ALL_RED_FRAMES; }
+                else if (i.state === 2) { i.state = 3; i.greenTimer = 0; }
+                else if (i.state === 4) { i.state = 5; i.timer = ALL_RED_FRAMES; }
+                else if (i.state === 5) { i.state = 0; i.greenTimer = 0; }
+            }
+        } else {
+            i.greenTimer += 1;
+            // 手動モード時の自動サイクル（AIモード時は発動しない）
+            if (!isAiMode && i.greenTimer > 900) { // 15秒で自動切り替え
+                i.triggerChange();
             }
         }
         
-        i.waitN = cars.filter(c => c.dir==='N' && c.speed < 0.1 && c.y > i.y && c.y < i.y + 100 && Math.abs(c.x - i.x) < 20).length;
-        i.waitS = cars.filter(c => c.dir==='S' && c.speed < 0.1 && c.y < i.y && c.y > i.y - 100 && Math.abs(c.x - i.x) < 20).length;
-        i.waitE = cars.filter(c => c.dir==='E' && c.speed < 0.1 && c.x < i.x && c.x > i.x - 100 && Math.abs(c.y - i.y) < 20).length;
-        i.waitW = cars.filter(c => c.dir==='W' && c.speed < 0.1 && c.x > i.x && c.x < i.x + 100 && Math.abs(c.y - i.y) < 20).length;
+        // 入力用の待機車両数（停止・徐行している台数）の集計
+        i.waitN = cars.filter(c => c.dir==='N' && c.speed < 0.1 && c.y > i.y && Math.abs(c.x - i.x) < 25).length;
+        i.waitS = cars.filter(c => c.dir==='S' && c.speed < 0.1 && c.y < i.y && Math.abs(c.x - i.x) < 25).length;
+        i.waitE = cars.filter(c => c.dir==='E' && c.speed < 0.1 && c.x < i.x && Math.abs(c.y - i.y) < 25).length;
+        i.waitW = cars.filter(c => c.dir==='W' && c.speed < 0.1 && c.x > i.x && Math.abs(c.y - i.y) < 25).length;
     });
 }
 
-// --- 描画 ---
 function drawLight(x, y, st, isV) {
     let c1='#111', c2='#111', c3='#111';
     if (st===0) c3='#00e676'; else if(st===1) c2='#ffeb3b'; else c1='#ff4b4b';
-    ctx.fillStyle = '#111'; ctx.strokeStyle = '#333';
+    ctx.fillStyle = '#777777'; ctx.strokeStyle = '#aaaaaa';
     if (isV) {
         ctx.fillRect(x-4, y-12, 8, 24); ctx.strokeRect(x-4, y-12, 8, 24);
         ctx.fillStyle=c1; ctx.beginPath(); ctx.arc(x,y-7,3,0,Math.PI*2); ctx.fill();
@@ -507,54 +741,75 @@ function draw() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     ctx.fillStyle = ROAD_COLOR;
-    ctx.fillRect(0, MAIN_Y - MAIN_W/2, 840, MAIN_W); // 幹線
-    for(let x of SUB_X) ctx.fillRect(x - SUB_W/2, 0, SUB_W, 620); // 側道
+    ctx.fillRect(0, MAIN_Y - MAIN_W/2, 840, MAIN_W);
+    ctx.fillRect(0, SUB_Y - SUB_W/2, 840, SUB_W);
+    for(let x of SUB_X) ctx.fillRect(x - SUB_W/2, 0, SUB_W, 620);
 
     ctx.strokeStyle = '#ffb300'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(0, MAIN_Y); ctx.lineTo(840, MAIN_Y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, SUB_Y); ctx.lineTo(840, SUB_Y); ctx.stroke();
     for(let x of SUB_X) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 620); ctx.stroke(); }
 
     inters.forEach(i => {
         ctx.fillStyle = '#3a3a3a';
-        ctx.fillRect(i.x - SUB_W/2, i.y - MAIN_W/2, SUB_W, MAIN_W);
+        let targetH = i.isMainH ? MAIN_W : SUB_W;
+        ctx.fillRect(i.x - SUB_W/2, i.y - targetH/2, SUB_W, targetH);
         
-        let nsS = (i.state <= 2) ? i.state : 2;
-        let ewS = (i.state >= 3 && i.state <= 4) ? i.state - 3 : 2;
+        let ewS = (i.state <= 2) ? i.state : 2;
+        let nsS = (i.state >= 3 && i.state <= 4) ? i.state - 3 : 2;
         if (i.state === 5) { nsS = 2; ewS = 2; }
         
-        drawLight(i.x - SUB_W/2 - 10, i.y + MAIN_W/2 + 10, nsS, false);
-        drawLight(i.x + SUB_W/2 + 10, i.y - MAIN_W/2 - 10, nsS, false);
-        drawLight(i.x - SUB_W/2 - 10, i.y - MAIN_W/2 - 10, ewS, true);
-        drawLight(i.x + SUB_W/2 + 10, i.y + MAIN_W/2 + 10, ewS, true);
+        drawLight(i.x - SUB_W/2 - 10, i.y + targetH/2 + 10, nsS, false);
+        drawLight(i.x + SUB_W/2 + 10, i.y - targetH/2 - 10, nsS, false);
+        drawLight(i.x - SUB_W/2 - 10, i.y - targetH/2 - 10, ewS, true);
+        drawLight(i.x + SUB_W/2 + 10, i.y + targetH/2 + 10, ewS, true);
+        
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(i.x - SUB_W/2, i.y + targetH/2 + 2, SUB_W/2 - 2, 4);
+        ctx.fillRect(i.x + 2, i.y - targetH/2 - 6, SUB_W/2 - 2, 4);
+        ctx.fillRect(i.x - SUB_W/2 - 6, i.y - targetH/2, 4, targetH/2 - 2);
+        ctx.fillRect(i.x + SUB_W/2 + 2, i.y + 2, 4, targetH/2 - 2);
     });
 
     cars.forEach(c => c.draw());
+
+    if (!isRunning) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 28px sans-serif';
+        ctx.textAlign = 'center';
+        if (gameFrames === 0) {
+            ctx.fillText('▶ スタートボタンを押して開始してください', canvas.width / 2, canvas.height / 2);
+        } else {
+            ctx.fillText('⏸ 一 時 停 止 中', canvas.width / 2, canvas.height / 2);
+        }
+    }
 }
 
-// --- グラフ・メインループ ---
 const myChart = echarts.init(document.getElementById('chart'), 'dark', { backgroundColor: 'transparent' });
 let catData = [], passedData = [], waitData = [];
 for(let i=0; i<30; i++) { catData.push(''); passedData.push(0); waitData.push(0); }
 myChart.setOption({
-    tooltip: { trigger: 'axis' }, legend: { data: ['流量 (通過/10秒)', '平均待機コスト'], textStyle: { color: '#ccc' } },
-    grid: { left: '8%', right: '8%', bottom: '15%', top: '25%' },
+    tooltip: { trigger: 'axis' }, legend: { data: ['流量 (通過/60秒)', '待機ペナルティ(増加分/秒)'], textStyle: { color: '#ccc' } },
+    grid: { left: '10%', right: '10%', bottom: '15%', top: '25%' },
     xAxis: { type: 'category', data: catData, axisLabel: { color: '#8b949e', fontSize: 10 } },
-    yAxis: [ { type: 'value', name: '台' }, { type: 'value', name: 'コスト', splitLine: {show: false} } ],
+    yAxis: [ { type: 'value', name: '台' }, { type: 'value', name: 'ペナルティ', splitLine: {show: false} } ],
     series: [
-        { name: '流量 (通過/10秒)', type: 'bar', data: passedData, itemStyle: { color: '#00f2fe' } },
-        { name: '平均待機コスト', type: 'line', yAxisIndex: 1, data: waitData, smooth: true, itemStyle: { color: '#ff4b4b' }, lineStyle: { width: 3 } }
+        { name: '流量 (通過/60秒)', type: 'bar', data: passedData, itemStyle: { color: '#00f2fe' } },
+        { name: '待機ペナルティ(増加分/秒)', type: 'line', yAxisIndex: 1, data: waitData, smooth: false, itemStyle: { color: '#ff4b4b' }, lineStyle: { width: 2 } }
     ], animation: false
 });
 
 let tempPassed = 0;
-let tempWaitCount = 0;
+let tempWaitIncrease = 0;
 let lastGraphUpdateFrame = 0;
-const GRAPH_INTERVAL = 600; // 600フレーム = ゲーム内約10秒
 
 function updateLogic() {
     gameFrames += 1;
     handleSpawns();
-    if (isAiMode) updateAI();
+    
+    if (isAiMode) updateDNN();
     updateSignals();
 
     let currentCost = 0;
@@ -566,20 +821,21 @@ function updateLogic() {
             tempPassed++;
         }
     }
-    tempWaitCount += currentCost;
+    tempWaitIncrease += currentCost;
 
-    // ゲーム内時間による滑らかなグラフ集計
-    if (gameFrames - lastGraphUpdateFrame >= GRAPH_INTERVAL) {
+    let currentInterval = 3600; 
+    if (gameFrames - lastGraphUpdateFrame >= currentInterval) {
         let sec = Math.floor(gameFrames/60);
         let timeStr = `${Math.floor(sec/60).toString().padStart(2,'0')}:${(sec%60).toString().padStart(2,'0')}`;
         
         catData.shift(); catData.push(timeStr);
         passedData.shift(); passedData.push(tempPassed);
-        waitData.shift(); waitData.push((tempWaitCount / GRAPH_INTERVAL).toFixed(1)); // 期間内の平均滞留台数
+        // 60秒間で蓄積した「各フレームの渋滞台数」をフレーム数で割り、「平均渋滞台数」をグラフ化
+        waitData.shift(); waitData.push((tempWaitIncrease / currentInterval).toFixed(1)); 
         
         myChart.setOption({ xAxis: { data: catData }, series: [ { data: passedData }, { data: waitData } ] });
         
-        tempPassed = 0; tempWaitCount = 0;
+        tempPassed = 0; tempWaitIncrease = 0;
         lastGraphUpdateFrame = gameFrames;
     }
 }
@@ -587,37 +843,31 @@ function updateLogic() {
 function loop() {
     let iterations = 0;
     if (isRunning) {
-        // 学習モードONのときはシミュレーションを10倍速で回す
-        iterations = Math.floor(simSpeed * (isLearnMode ? 10 : 1));
+        iterations = Math.floor(simSpeed);
         if (iterations < 1 && Math.random() < simSpeed) iterations = 1; 
+        for (let k = 0; k < iterations; k++) updateLogic();
     }
-    
-    for (let k = 0; k < iterations; k++) {
-        updateLogic();
-    }
-    
     draw();
     requestAnimationFrame(loop);
 }
 
-// コントロールアクション
 function togglePlay(state) {
     isRunning = state;
     document.getElementById('btn-play').className = state ? 'btn-active' : '';
     document.getElementById('btn-pause').className = !state ? 'btn-active' : '';
 }
 
-function toggleLearnMode() {
-    isLearnMode = !isLearnMode;
-    document.getElementById('btn-learn').className = isLearnMode ? 'btn-learn active' : 'btn-learn';
-    if(isLearnMode && isAiMode) addLog('【SYS】学習モードON: シミュレーションを加速します。', 'warn');
-}
-
 function resetSim() {
     cars = [];
-    inters.forEach(i => { i.state = 0; i.timer = 0; i.qTable = {}; });
+    spawnTimers = {}; 
+    inters.forEach(i => { i.state = 0; i.timer = 0; i.greenTimer = 0; i.waitN = 0; i.waitS = 0; i.waitE = 0; i.waitW = 0; });
     gameFrames = 0; lastGraphUpdateFrame = 0;
-    tempPassed = 0; tempWaitCount = 0;
+    tempPassed = 0; tempWaitIncrease = 0; lastTotalWaitCost = 0;
+    
+    // DNNのリセット（メモリ解放＆再構築）
+    if (dqn && dqn.model) { dqn.model.dispose(); }
+    dqn = new TrafficDQN();
+
     for(let i=0; i<30; i++) { catData[i] = ''; passedData[i] = 0; waitData[i] = 0; }
     myChart.setOption({ xAxis: { data: catData }, series: [ { data: passedData }, { data: waitData } ] });
     logBox.innerHTML = '<div class="log-entry"><span class="log-time">[SYS]</span> システムをリセットしました。</div>';
@@ -628,7 +878,12 @@ function setMode(mode) {
     document.getElementById('btn-ai').className = isAiMode ? 'btn-ai active' : 'btn-ai';
     document.getElementById('btn-manual').className = !isAiMode ? 'btn-active' : '';
     resetSim();
-    if (isAiMode) addLog('【SYS】AI連携制御システム 稼働開始。Q学習を初期化しました。', 'action');
+    if (isAiMode) {
+        addLog('【SYS】集中型DNN制御モード (TensorFlow.js) 準備完了', 'action');
+        togglePlay(false); 
+    } else {
+        togglePlay(false);
+    }
 }
 
 canvas.addEventListener('click', (e) => {
@@ -637,9 +892,8 @@ canvas.addEventListener('click', (e) => {
     const mx = e.clientX - rect.left; const my = e.clientY - rect.top;
     inters.forEach(i => {
         if (Math.abs(mx - i.x) < 40 && Math.abs(my - i.y) < 40) {
-            if (i.timer === 0) {
-                if (i.state === 0) { i.state = 1; i.timer = 90; }
-                else if (i.state === 3) { i.state = 4; i.timer = 90; }
+            if (i.timer === 0 && i.greenTimer >= MIN_GREEN_FRAMES) {
+                i.triggerChange();
             }
         }
     });

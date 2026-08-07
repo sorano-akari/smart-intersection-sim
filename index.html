@@ -71,6 +71,30 @@
         .log-entry { margin-bottom: 4px; border-bottom: 1px dotted #222; padding-bottom: 4px; }
         .log-time { color: #8b949e; margin-right: 5px; }
         .c-warn { color: var(--accent-yellow); } .c-act { color: var(--accent-green); }
+
+        /* Settings UI (Side Panel Tabs) */
+        .side-tabs { display: flex; border-bottom: 1px solid var(--border-color); margin-bottom: 10px; flex-shrink: 0; }
+        .side-tab-btn {
+            flex: 1; background: transparent; border: none; color: #8b949e; padding: 10px;
+            cursor: pointer; font-weight: bold; border-bottom: 2px solid transparent; font-size: 0.9rem;
+        }
+        .side-tab-btn.active { color: var(--accent-cyan); border-bottom: 2px solid var(--accent-cyan); }
+        
+        /* タブのコンテンツ領域（完全に独立させる） */
+        .side-tab-content { display: none; flex-direction: column; flex: 1; min-height: 0; gap: 15px; }
+        .side-tab-content.active { display: flex; }
+        
+        .settings-container { flex-direction: column; gap: 15px; overflow-y: auto; padding-right: 5px; flex: 1; min-height: 0; }
+        .setting-group { background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 12px; }
+        .setting-group h4 { margin: 0 0 10px 0; color: #8b949e; font-size: 0.85rem; border-bottom: 1px solid #30363d; padding-bottom: 5px; }
+        .setting-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+        .setting-row:last-child { margin-bottom: 0; }
+        .setting-row label { font-size: 0.85rem; font-weight: bold; }
+        .setting-row input[type="range"] { width: 130px; }
+        
+        /* Layout overrides for side panel */
+        .side-panel { display: flex; flex-direction: column; overflow: hidden; background-color: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px;}
+        .panel-box { border: none; padding: 0; background-color: transparent; }
     </style>
 </head>
 <body>
@@ -87,19 +111,13 @@
     </div>
 
     <div class="control-bar">
-        <div class="sliders">
+        <div class="sliders" style="gap: 15px;">
             <div class="slider-group">
                 <label>計算速度 (倍率): <span id="val-speed">10.0</span>x</label>
-                <input type="range" id="sl-speed" min="0.2" max="50.0" step="0.2" value="10.0">
+                <input type="range" id="sl-speed" min="0.2" max="500.0" step="0.2" value="10.0" list="speed-marks" style="width: 200px;">
+                <datalist id="speed-marks"><option value="1"></option><option value="10"></option><option value="50"></option><option value="100"></option><option value="250"></option><option value="500"></option></datalist>
             </div>
-            <div class="slider-group">
-                <label>交通量: <span id="val-traffic">0.6</span></label>
-                <input type="range" id="sl-traffic" min="0.05" max="5.0" step="0.05" value="0.6">
-            </div>
-            <div class="slider-group">
-                <label>最大右左折率: <span id="val-turn">15</span>%</label>
-                <input type="range" id="sl-turn" min="0" max="50" step="1" value="15">
-            </div>
+            <div style="font-size: 1.2rem; font-weight: bold; color: var(--accent-yellow); margin-left: 20px;" id="ui-clock">00:00 (深夜)</div>
         </div>
         <div class="buttons">
             <button id="btn-play" onclick="togglePlay(true)">▶ 再生</button>
@@ -113,13 +131,71 @@
             <canvas id="simCanvas" width="840" height="620"></canvas>
         </div>
         <div class="side-panel">
-            <div class="panel-box chart-container">
-                <h3>Performance (AI学習推移)</h3>
-                <div id="chart"></div>
+            <div class="side-tabs">
+                <button class="side-tab-btn active" onclick="switchSideTab('tab-dash')">📈 ダッシュボード</button>
+                <button class="side-tab-btn" onclick="switchSideTab('tab-conf')">⚙️ 詳細設定</button>
             </div>
-            <div class="panel-box log-container">
-                <h3>DNN Logic Monitor</h3>
-                <div id="ai-logs" class="log-box"></div>
+            
+            <!-- ダッシュボード（グラフとログのみ） -->
+            <div id="tab-dash" class="side-tab-content active">
+                <div class="panel-box chart-container" style="flex: 1.5; min-height: 0;">
+                    <h3>Performance (AI学習推移)</h3>
+                    <div id="chart"></div>
+                </div>
+                <div class="panel-box log-container" style="flex: 1; min-height: 0;">
+                    <h3>DNN Logic Monitor</h3>
+                    <div id="ai-logs" class="log-box"></div>
+                </div>
+            </div>
+            
+            <!-- 設定タブ（設定項目のみ） -->
+            <div id="tab-conf" class="side-tab-content settings-container">
+                <div class="setting-group">
+                    <h4>🌍 環境・時間</h4>
+                    <div class="setting-row">
+                        <label>基本交通量: <span id="val-traffic">240 台/時</span></label>
+                        <input type="range" id="sl-traffic" min="0.05" max="5.0" step="0.05" value="2.0">
+                    </div>
+                    <div class="setting-row">
+                        <label>最大右左折率: <span id="val-turn">15</span>%</label>
+                        <input type="range" id="sl-turn" min="0" max="50" step="1" value="15">
+                    </div>
+                    <div class="setting-row">
+                        <label>方向の偏り (東行き ↔ 西行き): <span id="val-asym">0.0</span></label>
+                        <input type="range" id="sl-asym" min="-1.0" max="1.0" step="0.1" value="0.0">
+                    </div>
+                    <div class="setting-row" style="margin-top: 5px;">
+                        <label style="display: flex; align-items: center; cursor: pointer; color: var(--accent-cyan);">
+                            <input type="checkbox" id="chk-autocycle" style="width: auto; margin-right: 8px;"> ⏳ 自動1日サイクル
+                        </label>
+                    </div>
+                </div>
+                
+                <div class="setting-group">
+                    <h4>🧠 AI・学習ロジック</h4>
+                    <div class="setting-row">
+                        <label>AI報酬(評価):</label>
+                        <select id="sel-reward" style="background:#21262d; color:var(--text-main); border:1px solid #3b434f; padding:4px;">
+                            <option value="maxpressure">最大圧力（MaxPressure・理論最適）</option>
+                            <option value="throughput">通過台数（スループット最大化）</option>
+                            <option value="speed">速度低下（滑らかさ）</option>
+                            <option value="stop">停止台数（渋滞解消）</option>
+                        </select>
+                    </div>
+                    <div class="setting-row" style="margin-top: 5px;">
+                        <label style="display: flex; align-items: center; cursor: pointer; color: var(--accent-yellow);">
+                            <input type="checkbox" id="chk-learning" checked style="width: auto; margin-right: 8px;"> リアルタイム学習
+                        </label>
+                    </div>
+                </div>
+                
+                <div class="setting-group">
+                    <h4>💾 システム</h4>
+                    <div class="setting-row" style="justify-content: space-around;">
+                        <button onclick="saveModel()" style="color:var(--accent-cyan); border-color:var(--accent-cyan); padding: 8px 12px;">モデル保存</button>
+                        <button onclick="loadModel()" style="color:var(--accent-yellow); border-color:var(--accent-yellow); padding: 8px 12px;">モデル読込</button>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -132,13 +208,145 @@ const logBox = document.getElementById('ai-logs');
 let isRunning = false;
 let isAiMode = true;
 let simSpeed = 10.0;
-let trafficLevel = 0.6;
+let trafficLevel = 2.0;
 let turnLevel = 15;
 let gameFrames = 0;
 
-document.getElementById('sl-speed').addEventListener('input', (e) => { simSpeed = parseFloat(e.target.value); document.getElementById('val-speed').innerText = simSpeed.toFixed(1); });
-document.getElementById('sl-traffic').addEventListener('input', (e) => { trafficLevel = parseFloat(e.target.value); document.getElementById('val-traffic').innerText = trafficLevel.toFixed(1); });
+// 不足していたグローバル変数の宣言
+let tempPassed = 0;
+let tempWaitIncrease = 0;
+let mainSpeedSum = 0;
+let mainCarCount = 0;
+let subSpeedSum = 0;
+let subCarCount = 0;
+let lastGraphUpdateFrame = 0;
+let graphThroughput = 0; // グラフプロット用通過台数
+
+// グラフ用データ配列の初期化
+let catData = [];
+let waitData = [];
+let mainSpeedData = [];
+let subSpeedData = [];
+
+// EChartsの初期化と基本オプションの設定（エリアグラフ化）
+let myChart = echarts.init(document.getElementById('chart'));
+myChart.setOption({
+    tooltip: { trigger: 'axis' },
+    legend: {
+        data: ['パフォーマンス(ペナルティ(圧力))', '幹線道路速度(km/h)', '一般道路速度(km/h)'],
+        textStyle: { color: '#8b949e' },
+        top: 0
+    },
+    grid: { left: '3%', right: '4%', bottom: '3%', top: '45px', containLabel: true },
+    xAxis: { 
+        type: 'category', 
+        data: catData, 
+        axisLine: { lineStyle: { color: '#333' } },
+        axisLabel: { color: '#8b949e' }
+    },
+    yAxis: [
+        { 
+            type: 'value', 
+            name: 'ペナルティ(圧力)', 
+            nameTextStyle: { color: '#8b949e', padding: [0, 30, 0, 0] },
+            splitLine: { lineStyle: { color: '#222' } },
+            axisLabel: { color: '#8b949e' },
+            min: 'dataMin'
+        },
+        { 
+            type: 'value', 
+            name: '速度(km/h)', 
+            position: 'right', 
+            nameTextStyle: { color: '#8b949e', padding: [0, 0, 0, 30] },
+            splitLine: { show: false },
+            axisLabel: { color: '#8b949e' },
+            min: 0,
+            max: 70
+        }
+    ],
+    series: [
+        { 
+            name: 'パフォーマンス(ペナルティ(圧力))', 
+            type: 'line', 
+            showSymbol: false, 
+            data: waitData, 
+            yAxisIndex: 0, 
+            itemStyle: { color: '#ff4b4b' }, 
+            lineStyle: { width: 1.5 },
+            areaStyle: {
+                color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                    { offset: 0, color: 'rgba(255, 75, 75, 0.5)' },
+                    { offset: 1, color: 'rgba(255, 75, 75, 0.05)' }
+                ])
+            }
+        },
+        { name: '幹線道路速度(km/h)', type: 'line', showSymbol: false, data: mainSpeedData, yAxisIndex: 1, itemStyle: { color: '#00f2fe' }, lineStyle: { width: 2 } },
+        { name: '一般道路速度(km/h)', type: 'line', showSymbol: false, data: subSpeedData, yAxisIndex: 1, itemStyle: { color: '#00e676' }, lineStyle: { width: 2 } }
+    ]
+});
+
+let rewardMode = 'maxpressure'; // デフォルトを最大圧力に変更
+let aiIntervalThroughput = 0; // 通過台数カウント用
+let isLearningEnabled = true;
+let asymmetry = 0.0;
+let autoCycle = false;
+const CYCLE_FRAMES = 24000; // 1日のサイクル(約400秒=6.6分)
+
+// サイドパネルタブ制御
+function switchSideTab(tabId) {
+    document.querySelectorAll('.side-tab-content').forEach(el => el.classList.remove('active'));
+    document.querySelectorAll('.side-tab-btn').forEach(el => el.classList.remove('active'));
+    document.getElementById(tabId).classList.add('active');
+    event.target.classList.add('active');
+    
+    // 表示が切り替わった際にグラフのサイズを再計算して描画崩れを防ぐ
+    if (tabId === 'tab-dash' && typeof myChart !== 'undefined' && myChart) {
+        setTimeout(() => myChart.resize(), 50);
+    }
+}
+
+document.getElementById('chk-learning').addEventListener('change', (e) => {
+    isLearningEnabled = e.target.checked;
+    addLog(`【SYS】リアルタイム学習を${isLearningEnabled ? '【オン】' : '【オフ】(評価モード)'}にしました`, isLearningEnabled ? 'action' : 'warn');
+});
+document.getElementById('chk-autocycle').addEventListener('change', (e) => {
+    autoCycle = e.target.checked;
+    document.getElementById('sl-asym').disabled = autoCycle;
+    addLog(`【SYS】自動1日サイクルを${autoCycle ? '【オン】' : '【オフ】'}にしました`, 'action');
+});
+document.getElementById('sl-asym').addEventListener('input', (e) => { 
+    if (!autoCycle) { asymmetry = parseFloat(e.target.value); document.getElementById('val-asym').innerText = asymmetry.toFixed(1); }
+});
+
+document.getElementById('sl-speed').addEventListener('input', (e) => { 
+    let v = parseFloat(e.target.value);
+    const snaps = [1, 2, 5, 10, 50, 100, 200, 300, 400, 500];
+    for (let s of snaps) {
+        let margin = s < 10 ? 0.4 : s * 0.05; 
+        if (Math.abs(v - s) <= margin) { v = s; e.target.value = v; break; }
+    }
+    simSpeed = v; document.getElementById('val-speed').innerText = simSpeed.toFixed(1); 
+});
+document.getElementById('sl-traffic').addEventListener('input', (e) => { trafficLevel = parseFloat(e.target.value); document.getElementById('val-traffic').innerText = Math.round(trafficLevel * 120) + " 台/時"; });
 document.getElementById('sl-turn').addEventListener('input', (e) => { turnLevel = parseInt(e.target.value); document.getElementById('val-turn').innerText = turnLevel; });
+
+document.getElementById('sel-reward').addEventListener('change', (e) => {
+    rewardMode = e.target.value; 
+    
+    // グラフの凡例と軸名をモードに合わせて変更
+    let metricName = (rewardMode === 'throughput') ? '通過台数' : 'ペナルティ(圧力)';
+    let fullName = `パフォーマンス(${metricName})`;
+    
+    myChart.setOption({
+        legend: { data: [fullName, '幹線道路速度(km/h)', '一般道路速度(km/h)'] },
+        yAxis: [{ name: metricName }],
+        series: [{ name: fullName }]
+    });
+    
+    resetSim();
+    let modeName = rewardMode === 'maxpressure' ? '最大圧力(MaxPressure)' : (rewardMode === 'throughput' ? '通過台数' : (rewardMode === 'speed' ? '速度低下' : '停止台数'));
+    addLog(`【SYS】報酬関数を「${modeName}」に変更し学習をリセットしました`, 'warn');
+});
 
 const ROAD_COLOR = '#444444'; 
 const MAIN_Y = 200; 
@@ -206,7 +414,7 @@ class TrafficDQN {
 
     buildModel() {
         let m = tf.sequential();
-        m.add(tf.layers.dense({ units: 64, activation: 'relu', inputShape: [24] }));
+        m.add(tf.layers.dense({ units: 64, activation: 'relu', inputShape: [26] })); // 時刻sin/cos追加
         m.add(tf.layers.dense({ units: 64, activation: 'relu' }));
         m.add(tf.layers.dense({ units: 16, activation: 'linear' }));
         m.compile({ optimizer: tf.train.adam(0.001), loss: 'meanSquaredError' });
@@ -227,6 +435,13 @@ class TrafficDQN {
             state.push(Math.min(1.0, (i.waitN + i.waitS) / 15.0)); 
             state.push(i.canAiIntervene() ? 0.0 : 1.0);
         });
+        
+        // 時刻(0〜24時)を0〜2πの角度に変換してサイン波・コサイン波を入力
+        let clock = (gameFrames % CYCLE_FRAMES) / CYCLE_FRAMES * 24; 
+        let timeAngle = (clock / 24) * Math.PI * 2;
+        state.push(Math.cos(timeAngle));
+        state.push(Math.sin(timeAngle));
+        
         return state;
     }
 
@@ -316,17 +531,31 @@ class Car {
             if (dist > 0 && dist < minDist) { minDist = dist; next = i; }
         }
         this.targetInter = next;
-        
+
         this.intent = 'S';
         if (this.targetInter) {
             let r = Math.random();
-            let ratio = turnLevel / 100;
+            let baseRatio = turnLevel / 100;
+            
             if (this.isMain) {
-                if (r < ratio * 0.3) this.intent = 'L';
-                else if (r < ratio) this.intent = 'R';
+                let turnProb = baseRatio;
+                if (this.dir === 'W') turnProb *= (1.0 - Math.max(0, asymmetry));
+                if (this.dir === 'E') turnProb *= (1.0 - Math.max(0, -asymmetry));
+                
+                if (r < turnProb * 0.3) this.intent = 'L';
+                else if (r < turnProb) this.intent = 'R';
             } else {
-                if (r < ratio * 0.4) this.intent = 'L';
-                else if (r < ratio) this.intent = 'R';
+                let probL = baseRatio * 0.4;
+                let probR = baseRatio * 0.6; 
+                if (this.dir === 'N') {
+                    probL += asymmetry * (baseRatio * 0.4); 
+                    probR -= asymmetry * (baseRatio * 0.4); 
+                } else if (this.dir === 'S') {
+                    probR += asymmetry * (baseRatio * 0.4); 
+                    probL -= asymmetry * (baseRatio * 0.4); 
+                }
+                if (r < probL) this.intent = 'L';
+                else if (r < probL + probR) this.intent = 'R';
             }
         }
     }
@@ -380,6 +609,8 @@ class Car {
                     this.maxSpeed = this.isMain ? 0.65 : 0.45;
                     this.intent = 'S'; this.phase = 0;
                     this.assignNextTarget();
+                    if (typeof aiIntervalThroughput !== 'undefined') aiIntervalThroughput += 1;
+                    if (typeof graphThroughput !== 'undefined') graphThroughput += 1;
                 } else {
                     let targetAngle = Math.atan2(dx, -dy);
                     let diffAngle = targetAngle - this.angle;
@@ -556,7 +787,12 @@ class Car {
             if (this.dir==='S' && this.y > i.y + targetH/2 + 10) passed = true;
             if (this.dir==='E' && this.x > i.x + SUB_W/2 + 10) passed = true;
             if (this.dir==='W' && this.x < i.x - SUB_W/2 - 10) passed = true;
-            if (passed) { this.phase = 0; this.assignNextTarget(); }
+            if (passed) { 
+                this.phase = 0; 
+                this.assignNextTarget(); 
+                if (typeof aiIntervalThroughput !== 'undefined') aiIntervalThroughput += 1;
+                if (typeof graphThroughput !== 'undefined') graphThroughput += 1;
+            }
         }
     }
 
@@ -591,6 +827,27 @@ class Car {
         ctx.roundRect(-this.w/2, -this.h/2, this.w, this.h, 2); ctx.fill();
         ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(-this.w/2 + 2, -this.h/2 + 3, this.w - 4, 4);
         
+        // 時間帯に応じたヘッドライトとブレーキランプ
+        let clock = (gameFrames % CYCLE_FRAMES) / CYCLE_FRAMES * 24;
+        let darkness = 0;
+        if (clock < 6) darkness = 1.0 - (clock / 6);
+        else if (clock > 18) darkness = (clock - 18) / 6;
+
+        if (darkness > 0.2) {
+            // ヘッドライト(グラデーション)
+            let grad = ctx.createLinearGradient(0, -this.h/2, 0, -this.h*3);
+            grad.addColorStop(0, `rgba(255, 255, 150, ${darkness * 0.5})`);
+            grad.addColorStop(1, `rgba(255, 255, 150, 0)`);
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.moveTo(-this.w/2, -this.h/2); ctx.lineTo(-this.w*2, -this.h*3); ctx.lineTo(this.w*2, -this.h*3); ctx.lineTo(this.w/2, -this.h/2);
+            ctx.fill();
+            // テールランプ(減速時は明るく)
+            ctx.fillStyle = (this.speed < this.maxSpeed * 0.5) ? `rgba(255, 0, 0, ${darkness})` : `rgba(150, 0, 0, ${darkness * 0.5})`;
+            ctx.fillRect(-this.w/2 + 1, this.h/2 - 2, 3, 2);
+            ctx.fillRect(this.w/2 - 4, this.h/2 - 2, 3, 2);
+        }
+        
         let showWinker = false;
         if (this.intent !== 'S' && this.phase < 3 && this.targetInter) {
             let distToTarget = 9999;
@@ -622,9 +879,12 @@ function handleSpawns() {
     let mainLambda = trafficLevel * 0.030; 
     let subLambda  = trafficLevel * 0.010;
 
+    let lambdaEastBound = mainLambda * Math.max(0, 1.0 - asymmetry);
+    let lambdaWestBound = mainLambda * Math.max(0, 1.0 + asymmetry);
+
     let rules = [
-        { k:'e1', l:mainLambda, x:-30, y:MAIN_Y - MAIN_W/4, d:'E', m:true },
-        { k:'w1', l:mainLambda, x:870, y:MAIN_Y + MAIN_W/4, d:'W', m:true },
+        { k:'e1', l:lambdaEastBound, x:-30, y:MAIN_Y - MAIN_W/4, d:'E', m:true },
+        { k:'w1', l:lambdaWestBound, x:870, y:MAIN_Y + MAIN_W/4, d:'W', m:true },
         { k:'e2', l:subLambda, x:-30, y:SUB_Y - SUB_W/4, d:'E', m:false },
         { k:'w2', l:subLambda, x:870, y:SUB_Y + SUB_W/4, d:'W', m:false }
     ];
@@ -671,13 +931,31 @@ let aiIntervalPenalty = 0; // AIの10秒間ペナルティ集計用
 function updateDNN() {
     if (gameFrames % 600 !== 0) return; // 10秒（600フレーム）ごとに判断
 
-    // 直近10秒間に蓄積された全停止台数（ペナルティ和）
-    let reward = -aiIntervalPenalty;
+    // 報酬関数の切り替え
+    let reward = 0;
+    if (rewardMode === 'maxpressure') {
+        // 【最大圧力(MaxPressure)理論】厳密な実装
+        // 各交差点の圧力 P = (流入待ち車両) - (流出先待ち車両) を算出し、
+        // 集中型AIにおいて内部相殺を防ぐため、各交差点の圧力の絶対値の和をペナルティとする
+        let totalAbsolutePressure = 0;
+        inters.forEach(i => {
+            totalAbsolutePressure += Math.abs(i.pressure);
+        });
+        reward = -totalAbsolutePressure; // ネットワーク全体の圧力の偏りが大きいほど負の報酬
+    } else if (rewardMode === 'throughput') {
+        reward = aiIntervalThroughput; 
+    } else {
+        // NNの学習安定化のためスケールを調整（10秒間の平均値に）
+        reward = -aiIntervalPenalty / 600; 
+    }
+    
     aiIntervalPenalty = 0; // リセット
+    aiIntervalThroughput = 0; // リセット
 
     let currentState = dqn.getStateArray();
 
-    if (dqn.lastState !== null && dqn.lastAction !== null) {
+    // 学習モードがONの時だけ、経験の蓄積と重みの更新(学習)を行う
+    if (dqn.lastState !== null && dqn.lastAction !== null && isLearningEnabled) {
         dqn.replayBuffer.push({
             state: dqn.lastState,
             action: dqn.lastAction,
@@ -690,7 +968,8 @@ function updateDNN() {
     }
 
     let actionIndex = 0;
-    if (Math.random() < dqn.epsilon) {
+    // 学習モード時は新しい行動を試す(探索)が、評価モード時は100%AIの最善手のみを選ぶ
+    if (isLearningEnabled && Math.random() < dqn.epsilon) {
         actionIndex = Math.floor(Math.random() * 16);
     } else {
         tf.tidy(() => {
@@ -733,6 +1012,12 @@ function updateSignals() {
         i.waitE = cars.filter(c => c.dir==='E' && c.speed < 0.1 && c.x < i.x && Math.abs(c.y - i.y) < 25).length;
         i.waitW = cars.filter(c => c.dir==='W' && c.speed < 0.1 && c.x > i.x && Math.abs(c.y - i.y) < 25).length;
     });
+
+    // MaxPressure（最大圧力）の厳密な計算: P = (流入待ち車両) - (流出先待ち車両)
+    inters[0].pressure = inters[0].waitN + (inters[0].waitS - inters[2].waitS) + (inters[0].waitE - inters[1].waitE) + inters[0].waitW;
+    inters[1].pressure = inters[1].waitN + (inters[1].waitS - inters[3].waitS) + inters[1].waitE + (inters[1].waitW - inters[0].waitW);
+    inters[2].pressure = (inters[2].waitN - inters[0].waitN) + inters[2].waitS + (inters[2].waitE - inters[3].waitE) + inters[2].waitW;
+    inters[3].pressure = (inters[3].waitN - inters[1].waitN) + inters[3].waitS + inters[3].waitE + (inters[3].waitW - inters[2].waitW);
 }
 
 function drawLight(x, y, st, isV) {
@@ -753,9 +1038,17 @@ function drawLight(x, y, st, isV) {
 }
 
 function draw() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    let clock = (gameFrames % CYCLE_FRAMES) / CYCLE_FRAMES * 24;
+    let darkness = 0;
+    if (clock < 6) darkness = 1.0 - (clock / 6);
+    else if (clock > 18) darkness = (clock - 18) / 6;
 
-    ctx.fillStyle = ROAD_COLOR;
+    // 背景(昼夜)
+    ctx.fillStyle = `hsl(210, 20%, ${12 - darkness * 10}%)`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // 道路(昼夜)
+    ctx.fillStyle = `hsl(0, 0%, ${26 - darkness * 16}%)`;
     ctx.fillRect(0, MAIN_Y - MAIN_W/2, 840, MAIN_W);
     ctx.fillRect(0, SUB_Y - SUB_W/2, 840, SUB_W);
     for(let x of SUB_X) ctx.fillRect(x - SUB_W/2, 0, SUB_W, 620);
@@ -802,25 +1095,43 @@ function draw() {
     }
 }
 
-const myChart = echarts.init(document.getElementById('chart'), 'dark', { backgroundColor: 'transparent' });
-let catData = [], waitData = [];
-myChart.setOption({
-    tooltip: { trigger: 'axis' }, 
-    legend: { data: ['平均停止台数(100秒平均)'], textStyle: { color: '#ccc' } },
-    grid: { left: '10%', right: '5%', bottom: '15%', top: '25%' },
-    xAxis: { type: 'category', data: catData, axisLabel: { color: '#8b949e', fontSize: 10 } },
-    yAxis: { type: 'value', name: '台', splitLine: {show: false} },
-    series: [
-        { name: '平均停止台数(100秒平均)', type: 'line', data: waitData, itemStyle: { color: '#ff4b4b' }, lineStyle: { width: 2 } }
-    ], animation: false
-});
-
-let tempPassed = 0; // システム内部計測用として維持
-let tempWaitIncrease = 0;
-let lastGraphUpdateFrame = 0;
-
 function updateLogic() {
     gameFrames += 1;
+    
+    let clock = (gameFrames % CYCLE_FRAMES) / CYCLE_FRAMES * 24; 
+    
+    if (autoCycle) {
+        if (clock >= 6 && clock <= 10) asymmetry = Math.sin((clock - 6) / 4 * Math.PI);
+        else if (clock >= 16 && clock <= 20) asymmetry = -Math.sin((clock - 16) / 4 * Math.PI);
+        else asymmetry = 0.0;
+        
+        let asymSlider = document.getElementById('sl-asym');
+        if(asymSlider) asymSlider.value = asymmetry;
+
+        // 時間帯ごとに交通量（trafficLevel）を細かく変動させる
+        let baseT = parseFloat(document.getElementById('sl-traffic').value);
+        if (clock >= 1 && clock < 4) trafficLevel = baseT * 0.05; // 1時〜4時は深夜（ほとんどいない: 5%）
+        else if (clock >= 4 && clock < 6) trafficLevel = baseT * 0.2; // 4時〜6時は早朝（20%）
+        else if (clock >= 6 && clock <= 10) trafficLevel = baseT * (1.0 + 0.8 * Math.abs(asymmetry)); // 朝ラッシュ（最大1.8倍）
+        else if (clock > 10 && clock < 16) trafficLevel = baseT * 0.8; // 日中（80%）
+        else if (clock >= 16 && clock <= 20) trafficLevel = baseT * (1.0 + 0.8 * Math.abs(asymmetry)); // 夕ラッシュ（最大1.8倍）
+        else trafficLevel = baseT * 0.4; // 夜間（20時〜1時: 40%）
+
+        let trafficLabel = document.getElementById('val-traffic');
+        if (trafficLabel) trafficLabel.innerText = Math.round(trafficLevel * 120) + " 台/時";
+    } else {
+        // 自動サイクルオフ時はスライダーの値をそのまま適用
+        let baseT = parseFloat(document.getElementById('sl-traffic').value);
+        trafficLevel = baseT;
+        let trafficLabel = document.getElementById('val-traffic');
+        if (trafficLabel) trafficLabel.innerText = Math.round(trafficLevel * 120) + " 台/時";
+    }
+
+    let h = Math.floor(clock); let m = Math.floor((clock - h) * 60);
+    let timeLabel = (clock >= 6 && clock <= 10) ? "(朝ラッシュ)" : (clock >= 16 && clock <= 20) ? "(夕方ラッシュ)" : (clock < 6 || clock > 22) ? "(深夜)" : "(平常)";
+    let clockUi = document.getElementById('ui-clock');
+    if (clockUi) clockUi.innerText = `${h.toString().padStart(2,'0')}:${m.toString().padStart(2,'0')} ${timeLabel}`;
+
     handleSpawns();
     
     if (isAiMode) updateDNN();
@@ -829,45 +1140,93 @@ function updateLogic() {
     let currentCost = 0;
     for (let i = cars.length - 1; i >= 0; i--) {
         cars[i].update();
-        if (cars[i].speed < 0.1) currentCost += 1;
+        
+        // AI学習用ペナルティ（UIで選択されたモードに基づく）
+        let speedDeficit = 0;
+        if (rewardMode === 'speed') {
+            speedDeficit = (cars[i].maxSpeed - cars[i].speed) / cars[i].maxSpeed;
+        } else if (rewardMode === 'stop') {
+            if (cars[i].speed < 0.1) speedDeficit = 1.0; 
+        }
+        currentCost += speedDeficit;
+        
+        // グラフ評価用（幹線と一般道路に分けて km/h に変換）
+        if (cars[i].isMain) {
+            mainSpeedSum += (cars[i].speed / 0.65) * 60;
+            mainCarCount += 1;
+        } else {
+            subSpeedSum += (cars[i].speed / 0.45) * 40;
+            subCarCount += 1;
+        }
+        
         if (cars[i].x < -60 || cars[i].x > 900 || cars[i].y < -60 || cars[i].y > 700) {
             cars.splice(i, 1);
             tempPassed++;
         }
     }
-    tempWaitIncrease += currentCost;
-    if (typeof aiIntervalPenalty !== 'undefined') aiIntervalPenalty += currentCost; // AI報酬用に毎フレーム加算
+    
+    let normalizedCost = currentCost / (1 + cars.length);
+    
+    // 累積ではなく、フレームあたりの平均コストとして正しく加算
+    if (rewardMode === 'maxpressure') {
+        let currentSystemPressure = 0;
+        inters.forEach(i => currentSystemPressure += Math.abs(i.pressure || 0));
+        tempWaitIncrease += currentSystemPressure; // 厳密な圧力の絶対値の総和を毎フレーム加算
+    } else {
+        tempWaitIncrease += normalizedCost;
+    }
+    if (typeof aiIntervalPenalty !== 'undefined') aiIntervalPenalty += currentCost; 
 
-    // 100秒間 (6000フレーム) で1つのデータポイントを記録し、グラフを描画
-    let currentInterval = 6000; 
+    // 1日 (24000フレーム) ごとの平均値をデータポイントとして記録し、日内変動のバタつきを排除
+    let currentInterval = CYCLE_FRAMES; 
     if (gameFrames - lastGraphUpdateFrame >= currentInterval) {
-        let sec = Math.floor(gameFrames/60);
-        let timeStr = `${Math.floor(sec/60).toString().padStart(2,'0')}:${(sec%60).toString().padStart(2,'0')}`;
+        let dayCount = Math.floor(gameFrames / CYCLE_FRAMES);
+        let timeStr = `Day ${dayCount}`;
         
-        // 延べフレーム数を6000で割り、「この100秒間で平均何台停まっていたか」にスケール
-        let avgStoppedCars = parseFloat((tempWaitIncrease / currentInterval).toFixed(1));
+        // モードに応じたプロット値の計算
+        let primaryMetric = 0;
+        if (rewardMode === 'throughput') {
+            primaryMetric = typeof graphThroughput !== 'undefined' ? graphThroughput : 0;
+        } else {
+            primaryMetric = parseFloat((tempWaitIncrease / currentInterval).toFixed(2));
+        }
+        
+        // 次の区間のためにカウンタをリセット
+        if (typeof graphThroughput !== 'undefined') graphThroughput = 0;
+        
+        // 車が存在しない場合は最高速度(60km/h, 40km/h)としてプロット
+        let avgMainSpeed = mainCarCount > 0 ? mainSpeedSum / mainCarCount : 60;
+        let avgSubSpeed = subCarCount > 0 ? subSpeedSum / subCarCount : 40;
         
         catData.push(timeStr);
-        waitData.push(avgStoppedCars); 
+        waitData.push(primaryMetric); 
+        mainSpeedData.push(parseFloat(avgMainSpeed.toFixed(1)));
+        subSpeedData.push(parseFloat(avgSubSpeed.toFixed(1)));
         
-        // データ間引き（ピクセル幅を考慮し、800点を超えたら隣り合うデータを平均して400点に圧縮、全歴史を描画）
+        // データ間引き
         if (catData.length > 800) {
-            let newCat = [], newWait = [];
+            let newCat = [], newWait = [], newMain = [], newSub = [];
             for (let i = 0; i < catData.length; i += 2) {
                 if (i + 1 < catData.length) {
                     newCat.push(catData[i + 1]); 
                     newWait.push(parseFloat(((waitData[i] + waitData[i+1]) / 2).toFixed(1)));
+                    newMain.push(parseFloat(((mainSpeedData[i] + mainSpeedData[i+1]) / 2).toFixed(1)));
+                    newSub.push(parseFloat(((subSpeedData[i] + subSpeedData[i+1]) / 2).toFixed(1)));
                 } else {
                     newCat.push(catData[i]);
                     newWait.push(waitData[i]);
+                    newMain.push(mainSpeedData[i]);
+                    newSub.push(subSpeedData[i]);
                 }
             }
-            catData = newCat; waitData = newWait;
+            catData = newCat; waitData = newWait; mainSpeedData = newMain; subSpeedData = newSub;
         }
 
-        myChart.setOption({ xAxis: { data: catData }, series: [ { data: waitData } ] });
+        myChart.setOption({ xAxis: { data: catData }, series: [ { data: waitData }, { data: mainSpeedData }, { data: subSpeedData } ] });
         
         tempPassed = 0; tempWaitIncrease = 0;
+        mainSpeedSum = 0; mainCarCount = 0;
+        subSpeedSum = 0; subCarCount = 0;
         lastGraphUpdateFrame = gameFrames;
     }
 }
@@ -895,7 +1254,11 @@ function resetSim() {
     inters.forEach(i => { i.state = 0; i.timer = 0; i.greenTimer = 0; i.waitN = 0; i.waitS = 0; i.waitE = 0; i.waitW = 0; });
     gameFrames = 0; lastGraphUpdateFrame = 0;
     tempPassed = 0; tempWaitIncrease = 0;
+    mainSpeedSum = 0; mainCarCount = 0;
+    subSpeedSum = 0; subCarCount = 0;
     if (typeof aiIntervalPenalty !== 'undefined') aiIntervalPenalty = 0;
+    if (typeof aiIntervalThroughput !== 'undefined') aiIntervalThroughput = 0;
+    if (typeof graphThroughput !== 'undefined') graphThroughput = 0;
     
     if (dqn && dqn.model) { 
         dqn.model.dispose(); 
@@ -903,9 +1266,51 @@ function resetSim() {
     }
     dqn = new TrafficDQN();
 
-    catData = []; waitData = [];
-    myChart.setOption({ xAxis: { data: catData }, series: [ { data: waitData } ] });
+    catData = []; waitData = []; mainSpeedData = []; subSpeedData = [];
+    myChart.setOption({ xAxis: { data: catData }, series: [ { data: waitData }, { data: mainSpeedData }, { data: subSpeedData } ] });
     logBox.innerHTML = '<div class="log-entry"><span class="log-time">[SYS]</span> システムをリセットしました。</div>';
+}
+
+async function saveModel() {
+    if (!isAiMode) {
+        addLog('【SYS】DNN制御モードでのみ保存可能です', 'warn');
+        return;
+    }
+    try {
+        await dqn.model.save('localstorage://smart-city-traffic-dqn');
+        addLog('【SYS】学習済みの重みをブラウザに保存しました', 'action');
+    } catch (e) {
+        addLog('【ERR】モデルの保存に失敗しました', 'warn');
+        console.error(e);
+    }
+}
+
+async function loadModel() {
+    if (!isAiMode) {
+        addLog('【SYS】DNN制御モードでのみ読込可能です', 'warn');
+        return;
+    }
+    try {
+        const loadedModel = await tf.loadLayersModel('localstorage://smart-city-traffic-dqn');
+        
+        if (dqn.model) dqn.model.dispose();
+        if (dqn.targetModel) dqn.targetModel.dispose();
+        
+        dqn.model = loadedModel;
+        dqn.model.compile({ optimizer: tf.train.adam(0.001), loss: 'meanSquaredError' });
+        
+        dqn.targetModel = dqn.buildModel();
+        dqn.updateTarget();
+        
+        // 読み込み後は自動で学習をオフ（評価モード）にする
+        isLearningEnabled = false;
+        document.getElementById('chk-learning').checked = false;
+        
+        addLog('【SYS】ブラウザから学習済みモデルを読込（学習オフ/評価モードに移行）', 'action');
+    } catch (e) {
+        addLog('【ERR】読込失敗。過去の保存データが存在しない可能性があります', 'warn');
+        console.error(e);
+    }
 }
 
 function setMode(mode) {

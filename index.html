@@ -114,8 +114,7 @@
         <div class="sliders" style="gap: 15px;">
             <div class="slider-group">
                 <label>計算速度 (倍率): <span id="val-speed">10.0</span>x</label>
-                <input type="range" id="sl-speed" min="0.2" max="500.0" step="0.2" value="10.0" list="speed-marks" style="width: 200px;">
-                <datalist id="speed-marks"><option value="1"></option><option value="10"></option><option value="50"></option><option value="100"></option><option value="250"></option><option value="500"></option></datalist>
+                <input type="range" id="sl-speed" min="0" max="300" step="1" value="100" style="width: 200px;">
             </div>
             <div style="font-size: 1.2rem; font-weight: bold; color: var(--accent-yellow); margin-left: 20px;" id="ui-clock">00:00 (深夜)</div>
         </div>
@@ -319,11 +318,14 @@ document.getElementById('sl-asym').addEventListener('input', (e) => {
 });
 
 document.getElementById('sl-speed').addEventListener('input', (e) => { 
-    let v = parseFloat(e.target.value);
-    const snaps = [1, 2, 5, 10, 50, 100, 200, 300, 400, 500];
-    for (let s of snaps) {
-        let margin = s < 10 ? 0.4 : s * 0.05; 
-        if (Math.abs(v - s) <= margin) { v = s; e.target.value = v; break; }
+    let rawVal = parseFloat(e.target.value);
+    // 0〜300の値を 10^0 〜 10^3 (1倍〜1000倍) に対数マッピング
+    let v = Math.pow(10, rawVal / 100);
+    // 低速域(20倍未満)は小数第1位まで細かく、高速域は整数に丸める
+    if (v < 20) {
+        v = Math.round(v * 10) / 10;
+    } else {
+        v = Math.round(v);
     }
     simSpeed = v; document.getElementById('val-speed').innerText = simSpeed.toFixed(1); 
 });
@@ -821,6 +823,9 @@ class Car {
     }
 
     draw() {
+        // 描画負荷軽減: 画面外の車は描画をスキップする
+        if (this.x < -30 || this.x > 870 || this.y < -30 || this.y > 650) return;
+        
         ctx.save();
         ctx.translate(this.x, this.y); ctx.rotate(this.angle);
         ctx.fillStyle = this.color; ctx.beginPath();
@@ -882,15 +887,16 @@ function handleSpawns() {
     let lambdaEastBound = mainLambda * Math.max(0, 1.0 - asymmetry);
     let lambdaWestBound = mainLambda * Math.max(0, 1.0 + asymmetry);
 
+    // 計算領域を拡大（画面外1000px先から生成し、見えない渋滞もシミュレーションに含める）
     let rules = [
-        { k:'e1', l:lambdaEastBound, x:-30, y:MAIN_Y - MAIN_W/4, d:'E', m:true },
-        { k:'w1', l:lambdaWestBound, x:870, y:MAIN_Y + MAIN_W/4, d:'W', m:true },
-        { k:'e2', l:subLambda, x:-30, y:SUB_Y - SUB_W/4, d:'E', m:false },
-        { k:'w2', l:subLambda, x:870, y:SUB_Y + SUB_W/4, d:'W', m:false }
+        { k:'e1', l:lambdaEastBound, x:-1000, y:MAIN_Y - MAIN_W/4, d:'E', m:true },
+        { k:'w1', l:lambdaWestBound, x:1840, y:MAIN_Y + MAIN_W/4, d:'W', m:true },
+        { k:'e2', l:subLambda, x:-1000, y:SUB_Y - SUB_W/4, d:'E', m:false },
+        { k:'w2', l:subLambda, x:1840, y:SUB_Y + SUB_W/4, d:'W', m:false }
     ];
     for(let i=0; i<2; i++) {
-        rules.push({ k:`n${i+1}`, l:subLambda, x:SUB_X[i] - SUB_W/4, y:650, d:'N', m:false });
-        rules.push({ k:`s${i+1}`, l:subLambda, x:SUB_X[i] + SUB_W/4, y:-30, d:'S', m:false });
+        rules.push({ k:`n${i+1}`, l:subLambda, x:SUB_X[i] - SUB_W/4, y:1620, d:'N', m:false });
+        rules.push({ k:`s${i+1}`, l:subLambda, x:SUB_X[i] + SUB_W/4, y:-1000, d:'S', m:false });
     }
 
     for (let r of rules) {
@@ -1006,11 +1012,25 @@ function updateSignals() {
             // 手動モード時は自動切り替えを行わず、プレイヤーのクリック操作のみで切り替える
         }
         
-        // 入力用の待機車両数（停止・徐行している台数）の集計
-        i.waitN = cars.filter(c => c.dir==='N' && c.speed < 0.1 && c.y > i.y && Math.abs(c.x - i.x) < 25).length;
-        i.waitS = cars.filter(c => c.dir==='S' && c.speed < 0.1 && c.y < i.y && Math.abs(c.x - i.x) < 25).length;
-        i.waitE = cars.filter(c => c.dir==='E' && c.speed < 0.1 && c.x < i.x && Math.abs(c.y - i.y) < 25).length;
-        i.waitW = cars.filter(c => c.dir==='W' && c.speed < 0.1 && c.x > i.x && Math.abs(c.y - i.y) < 25).length;
+        // 各リンクの最大収容台数（Capacity）。1台あたり約35pxとして計算。
+        // 内部リンク(交差点間): NS=260px(約7.5台), EW=320px(約9台)
+        // 外部リンク(画面外〜交差点): 画面外1000px + 画面端までの距離
+        let capN = (i.id === 3 || i.id === 4) ? (1000 + (620 - i.y)) / 35 : 260 / 35;
+        let capS = (i.id === 1 || i.id === 2) ? (1000 + i.y) / 35 : 260 / 35;
+        let capE = (i.id === 1 || i.id === 3) ? (1000 + i.x) / 35 : 320 / 35;
+        let capW = (i.id === 2 || i.id === 4) ? (1000 + (840 - i.x)) / 35 : 320 / 35;
+
+        // 指定区間にいる車両数をカウント
+        let rawN = cars.filter(c => c.dir==='N' && Math.abs(c.x - i.x) < 25 && c.y > i.y && c.y <= i.y + ((i.id===3||i.id===4)?1600:260)).length;
+        let rawS = cars.filter(c => c.dir==='S' && Math.abs(c.x - i.x) < 25 && c.y < i.y && c.y >= i.y - ((i.id===1||i.id===2)?1600:260)).length;
+        let rawE = cars.filter(c => c.dir==='E' && Math.abs(c.y - i.y) < 25 && c.x < i.x && c.x >= i.x - ((i.id===1||i.id===3)?1600:320)).length;
+        let rawW = cars.filter(c => c.dir==='W' && Math.abs(c.y - i.y) < 25 && c.x > i.x && c.x <= i.x + ((i.id===2||i.id===4)?1600:320)).length;
+
+        // VICS等で測定可能な「占有率（Occupancy: 0.0〜1.0）」を圧力として扱う
+        i.waitN = Math.min(1.0, rawN / capN);
+        i.waitS = Math.min(1.0, rawS / capS);
+        i.waitE = Math.min(1.0, rawE / capE);
+        i.waitW = Math.min(1.0, rawW / capW);
     });
 
     // MaxPressure（最大圧力）の厳密な計算: P = (流入待ち車両) - (流出先待ち車両)
@@ -1080,6 +1100,26 @@ function draw() {
     });
 
     cars.forEach(c => c.draw());
+
+    // 画面外の接近車両・渋滞車両数を端に表示
+    ctx.fillStyle = '#ffb300';
+    ctx.font = 'bold 11px sans-serif';
+    let inE1 = cars.filter(c => c.dir==='E' && Math.abs(c.y - MAIN_Y) < 30 && c.x < 0).length;
+    if(inE1>0) { ctx.textAlign='left'; ctx.fillText(`+${inE1}台`, 5, MAIN_Y - 25); }
+    let inE2 = cars.filter(c => c.dir==='E' && Math.abs(c.y - SUB_Y) < 30 && c.x < 0).length;
+    if(inE2>0) { ctx.textAlign='left'; ctx.fillText(`+${inE2}台`, 5, SUB_Y - 25); }
+    let inW1 = cars.filter(c => c.dir==='W' && Math.abs(c.y - MAIN_Y) < 30 && c.x > 840).length;
+    if(inW1>0) { ctx.textAlign='right'; ctx.fillText(`+${inW1}台`, 835, MAIN_Y + 30); }
+    let inW2 = cars.filter(c => c.dir==='W' && Math.abs(c.y - SUB_Y) < 30 && c.x > 840).length;
+    if(inW2>0) { ctx.textAlign='right'; ctx.fillText(`+${inW2}台`, 835, SUB_Y + 30); }
+    let inS1 = cars.filter(c => c.dir==='S' && Math.abs(c.x - SUB_X[0]) < 30 && c.y < 0).length;
+    if(inS1>0) { ctx.textAlign='center'; ctx.fillText(`+${inS1}台`, SUB_X[0] + 35, 15); }
+    let inS2 = cars.filter(c => c.dir==='S' && Math.abs(c.x - SUB_X[1]) < 30 && c.y < 0).length;
+    if(inS2>0) { ctx.textAlign='center'; ctx.fillText(`+${inS2}台`, SUB_X[1] + 35, 15); }
+    let inN1 = cars.filter(c => c.dir==='N' && Math.abs(c.x - SUB_X[0]) < 30 && c.y > 620).length;
+    if(inN1>0) { ctx.textAlign='center'; ctx.fillText(`+${inN1}台`, SUB_X[0] - 35, 610); }
+    let inN2 = cars.filter(c => c.dir==='N' && Math.abs(c.x - SUB_X[1]) < 30 && c.y > 620).length;
+    if(inN2>0) { ctx.textAlign='center'; ctx.fillText(`+${inN2}台`, SUB_X[1] - 35, 610); }
 
     if (!isRunning) {
         ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
@@ -1159,7 +1199,8 @@ function updateLogic() {
             subCarCount += 1;
         }
         
-        if (cars[i].x < -60 || cars[i].x > 900 || cars[i].y < -60 || cars[i].y > 700) {
+        // 消滅判定も拡張領域に合わせる
+        if (cars[i].x < -1050 || cars[i].x > 1890 || cars[i].y < -1050 || cars[i].y > 1670) {
             cars.splice(i, 1);
             tempPassed++;
         }

@@ -152,8 +152,8 @@
                 <div class="setting-group">
                     <h4>🌍 環境・時間</h4>
                     <div class="setting-row">
-                        <label>基本交通量: <span id="val-traffic">240 台/時</span></label>
-                        <input type="range" id="sl-traffic" min="0.05" max="5.0" step="0.05" value="2.0">
+                        <label>基本交通量: <span id="val-traffic">300 台/時</span></label>
+                        <input type="range" id="sl-traffic" min="0.05" max="5.0" step="0.05" value="2.5">
                     </div>
                     <div class="setting-row">
                         <label>最大右左折率: <span id="val-turn">15</span>%</label>
@@ -207,7 +207,7 @@ const logBox = document.getElementById('ai-logs');
 let isRunning = false;
 let isAiMode = true;
 let simSpeed = 10.0;
-let trafficLevel = 2.0;
+let trafficLevel = 2.5;
 let turnLevel = 15;
 let gameFrames = 0;
 
@@ -250,7 +250,8 @@ myChart.setOption({
             nameTextStyle: { color: '#8b949e', padding: [0, 30, 0, 0] },
             splitLine: { lineStyle: { color: '#222' } },
             axisLabel: { color: '#8b949e' },
-            min: 'dataMin'
+            // マイナス値のペナルティが正しく描画されるよう、最小値を自動調整または0以下に許可する
+            scale: true
         },
         { 
             type: 'value', 
@@ -940,14 +941,23 @@ function updateDNN() {
     // 報酬関数の切り替え
     let reward = 0;
     if (rewardMode === 'maxpressure') {
-        // 【最大圧力(MaxPressure)理論】厳密な実装
-        // 各交差点の圧力 P = (流入待ち車両) - (流出先待ち車両) を算出し、
-        // 集中型AIにおいて内部相殺を防ぐため、各交差点の圧力の絶対値の和をペナルティとする
-        let totalAbsolutePressure = 0;
+        // 【最大圧力(MaxPressure)理論】の実装
+        // 信号を「赤」にして待たせている方向の圧力をペナルティ（マイナス報酬）とする
+        // これにより、AIは圧力が高い方向を優先して「青」に維持しようと学習する
+        let penalty = 0;
         inters.forEach(i => {
-            totalAbsolutePressure += Math.abs(i.pressure);
+            if (i.state === 0 || i.state === 1) { 
+                // 東西(EW)が青/黄なので、南北(NS)の圧力がペナルティ
+                penalty += i.pressureNS;
+            } else if (i.state === 3 || i.state === 4) { 
+                // 南北(NS)が青/黄なので、東西(EW)の圧力がペナルティ
+                penalty += i.pressureEW;
+            } else {
+                // 全赤の時は両方の圧力がペナルティ
+                penalty += (i.pressureNS + i.pressureEW);
+            }
         });
-        reward = -totalAbsolutePressure; // ネットワーク全体の圧力の偏りが大きいほど負の報酬
+        reward = -penalty; 
     } else if (rewardMode === 'throughput') {
         reward = aiIntervalThroughput; 
     } else {
@@ -1033,11 +1043,18 @@ function updateSignals() {
         i.waitW = Math.min(1.0, rawW / capW);
     });
 
-    // MaxPressure（最大圧力）の厳密な計算: P = (流入待ち車両) - (流出先待ち車両)
-    inters[0].pressure = inters[0].waitN + (inters[0].waitS - inters[2].waitS) + (inters[0].waitE - inters[1].waitE) + inters[0].waitW;
-    inters[1].pressure = inters[1].waitN + (inters[1].waitS - inters[3].waitS) + inters[1].waitE + (inters[1].waitW - inters[0].waitW);
-    inters[2].pressure = (inters[2].waitN - inters[0].waitN) + inters[2].waitS + (inters[2].waitE - inters[3].waitE) + inters[2].waitW;
-    inters[3].pressure = (inters[3].waitN - inters[1].waitN) + inters[3].waitS + inters[3].waitE + (inters[3].waitW - inters[2].waitW);
+    // 方向別のMaxPressure（最大圧力）計算: P = (流入待ち車両) - (流出先待ち車両)
+    inters.forEach(i => {
+        // 簡易的な流出先の待機量（画面外へ抜ける方向は0とする）
+        let outN = (i.id === 3 || i.id === 4) ? 0 : (i.id === 1 ? inters[2].waitN : inters[3].waitN);
+        let outS = (i.id === 1 || i.id === 2) ? 0 : (i.id === 3 ? inters[0].waitS : inters[1].waitS);
+        let outE = (i.id === 2 || i.id === 4) ? 0 : (i.id === 1 ? inters[1].waitE : inters[3].waitE);
+        let outW = (i.id === 1 || i.id === 3) ? 0 : (i.id === 2 ? inters[0].waitW : inters[2].waitW);
+
+        // マイナス圧力を防ぐため Math.max(0, ...) でクリッピング
+        i.pressureNS = Math.max(0, i.waitN - outN) + Math.max(0, i.waitS - outS);
+        i.pressureEW = Math.max(0, i.waitE - outE) + Math.max(0, i.waitW - outW);
+    });
 }
 
 function drawLight(x, y, st, isV) {
@@ -1168,9 +1185,12 @@ function updateLogic() {
     }
 
     let h = Math.floor(clock); let m = Math.floor((clock - h) * 60);
-    let timeLabel = (clock >= 6 && clock <= 10) ? "(朝ラッシュ)" : (clock >= 16 && clock <= 20) ? "(夕方ラッシュ)" : (clock < 6 || clock > 22) ? "(深夜)" : "(平常)";
+    let timeLabel = "";
+    if (autoCycle) {
+        timeLabel = (clock >= 6 && clock <= 10) ? " (朝ラッシュ)" : (clock >= 16 && clock <= 20) ? " (夕方ラッシュ)" : (clock < 6 || clock > 22) ? " (深夜)" : " (平常)";
+    }
     let clockUi = document.getElementById('ui-clock');
-    if (clockUi) clockUi.innerText = `${h.toString().padStart(2,'0')}:${m.toString().padStart(2,'0')} ${timeLabel}`;
+    if (clockUi) clockUi.innerText = `${h.toString().padStart(2,'0')}:${m.toString().padStart(2,'0')}${timeLabel}`;
 
     handleSpawns();
     
@@ -1213,8 +1233,17 @@ function updateLogic() {
     // 累積ではなく、フレームあたりの平均コストとして正しく加算
     if (rewardMode === 'maxpressure') {
         let currentSystemPressure = 0;
-        inters.forEach(i => currentSystemPressure += Math.abs(i.pressure || 0));
-        tempWaitIncrease += currentSystemPressure; // 厳密な圧力の絶対値の総和を毎フレーム加算
+        inters.forEach(i => {
+            // グラフ用にも「赤信号で待たせている方向の圧力」を集計する
+            if (i.state === 0 || i.state === 1) { 
+                currentSystemPressure += (i.pressureNS || 0);
+            } else if (i.state === 3 || i.state === 4) { 
+                currentSystemPressure += (i.pressureEW || 0);
+            } else {
+                currentSystemPressure += (i.pressureNS || 0) + (i.pressureEW || 0);
+            }
+        });
+        tempWaitIncrease += currentSystemPressure;
     } else {
         tempWaitIncrease += normalizedCost;
     }

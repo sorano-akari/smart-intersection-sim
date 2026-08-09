@@ -160,8 +160,8 @@
                         <input type="range" id="sl-turn" min="0" max="50" step="1" value="15">
                     </div>
                     <div class="setting-row">
-                        <label>方向の偏り (東行き ↔ 西行き): <span id="val-asym">0.0</span></label>
-                        <input type="range" id="sl-asym" min="-1.0" max="1.0" step="0.1" value="0.0">
+                        <label>方向の偏り (東行き ↔ 西行き): <span id="val-asym">-0.5</span></label>
+                        <input type="range" id="sl-asym" min="-1.0" max="1.0" step="0.1" value="-0.5">
                     </div>
                     <div class="setting-row" style="margin-top: 5px;">
                         <label style="display: flex; align-items: center; cursor: pointer; color: var(--accent-cyan);">
@@ -260,7 +260,7 @@ myChart.setOption({
             splitLine: { show: false },
             axisLabel: { color: '#8b949e' },
             min: 0,
-            max: 70
+            max: 60
         }
     ],
     series: [
@@ -287,7 +287,7 @@ myChart.setOption({
 let rewardMode = 'maxpressure'; // デフォルトを最大圧力に変更
 let aiIntervalThroughput = 0; // 通過台数カウント用
 let isLearningEnabled = true;
-let asymmetry = 0.0;
+let asymmetry = -0.5;
 let autoCycle = false;
 const CYCLE_FRAMES = 24000; // 1日のサイクル(約400秒=6.6分)
 
@@ -1190,13 +1190,15 @@ function updateLogic() {
         }
         currentCost += speedDeficit;
         
-        // グラフ評価用（幹線と一般道路に分けて km/h に変換）
-        if (cars[i].isMain) {
-            mainSpeedSum += (cars[i].speed / 0.65) * 60;
-            mainCarCount += 1;
-        } else {
-            subSpeedSum += (cars[i].speed / 0.45) * 40;
-            subCarCount += 1;
+        // グラフ評価用（画面内の車限定・幹線と一般道路に分けて km/h に変換）
+        if (cars[i].x >= 0 && cars[i].x <= 840 && cars[i].y >= 0 && cars[i].y <= 620) {
+            if (cars[i].isMain) {
+                mainSpeedSum += (cars[i].speed / 0.65) * 60;
+                mainCarCount += 1;
+            } else {
+                subSpeedSum += (cars[i].speed / 0.45) * 40;
+                subCarCount += 1;
+            }
         }
         
         // 消滅判定も拡張領域に合わせる
